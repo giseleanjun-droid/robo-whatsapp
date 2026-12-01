@@ -72,14 +72,22 @@ def main():
     if not fid:
         parar(f"planilha '{NOME_MATRIZ}' não encontrada")
 
-    # carimbo "SLA: 15/11 04:12 · Backlog: ..." na célula F1 da aba
-    carimbo = " ".join(aba(s, fid, "📲 WHATSAPP", "A1:K1", cabecalho=0).astype(str).values.ravel())
+    # MODO=evolucao: aba "📈 EVOLUÇÃO" (rodadas 14h18 / 19h11 / 23h23). TURNO = "<rodada>_<dd-mm>", ex.: 14h18_30-11
+    evol = os.environ.get("MODO", "").lower() == "evolucao"
+    nome_aba = "📈 EVOLUÇÃO" if evol else "📲 WHATSAPP"
+    # carimbo "SLA: 15/11 04:12 · Backlog: ..." (evolução: "RODADA: 14h18 · 30/11 · SLA: ...") na 1ª linha da aba
+    carimbo = " ".join(aba(s, fid, nome_aba, "A1:K1", cabecalho=0).astype(str).values.ravel())
     hoje = dt.datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m")
     so_dir = os.environ.get("SO_BASES", "").upper().split() == ["DIRETORIA"]   # teste só do resumo: ele traz a própria data
-    if f"SLA: {hoje}" not in carimbo and os.environ.get("IGNORAR_DATA") != "1" and not so_dir:
+    if evol:
+        rod, _, dia = os.environ.get("TURNO", "").partition("_")
+        esperado = f"RODADA: {rod} · {dia.replace('-', '/')}"
+        if not rod or not dia or (esperado not in carimbo and os.environ.get("IGNORAR_DATA") != "1"):
+            parar(f"a evolução da rodada {rod or '?'} de {dia or '?'} ainda não foi publicada. Carimbo: {carimbo.strip()[:80] or 'vazio'}")
+    elif f"SLA: {hoje}" not in carimbo and os.environ.get("IGNORAR_DATA") != "1" and not so_dir:
         parar(f"a matriz não é de hoje ({hoje}). Carimbo encontrado: {carimbo.strip()[:80] or 'vazio'}")
 
-    msg = aba(s, fid, "📲 WHATSAPP", "A2:Z1000")
+    msg = aba(s, fid, nome_aba, "A2:Z1000")
     msg.columns = [norm(c) for c in msg.columns]
     col_txt = next(c for c in msg.columns if c.startswith("mensagem"))
 
@@ -108,7 +116,7 @@ def main():
                     "texto": str(r.get(col_txt, ""))})
     # resumo da DIRETORIA: linha "DIRETORIA" na planilha GRUPOS WHATSAPP (se falhar, as bases saem normalmente)
     g = grupos.get("DIRETORIA")
-    if g and (g.get("grupo") or g.get("link")) and (not so or "DIRETORIA" in so):
+    if not evol and g and (g.get("grupo") or g.get("link")) and (not so or "DIRETORIA" in so):
         try:
             import diretoria
             out.insert(0, {"base": "DIRETORIA", "uf": "", "grupo": g["grupo"], "link": g["link"], "texto": diretoria.montar(s, pasta)})

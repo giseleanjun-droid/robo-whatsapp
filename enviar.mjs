@@ -5,6 +5,7 @@
 //                 Conectar dispositivo > Conectar com número de telefone). A sessão fica em auth/.
 // MODO=enviar  -> lê mensagens.json e envia. Pausa aleatória entre os grupos (parecer gente).
 // MODO=expedicao -> igual ao enviar, mas com as mensagens da expedição do GO-74 (ler_expedicao.py)
+// MODO=evolucao -> igual ao enviar, com a aba 📈 EVOLUÇÃO da matriz (rodadas 14h18 / 19h11 / 23h23)
 // MODO=vigia   -> só conecta e confere se a conta continua pareada (21h, avisa antes do envio)
 // MODO=grupos  -> só lista quantos grupos a conta tem e quais bases acharam grupo (não envia nada).
 // GRUPO_TESTE  -> se preenchido (nome do grupo), TODAS as mensagens vão para esse grupo (teste).
@@ -174,6 +175,8 @@ async function main() {
   if (MODO === "enviar" && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync("enviado.txt", new Date().toISOString());
   // expedição do GO-74 (06h e 19h): trava por turno, separada da mensagem das 09h
   if (MODO === "expedicao" && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync("exped.txt", new Date().toISOString());
+  // evolução do dia: trava por rodada (a mesma rodada não sai duas vezes, mesmo com o Despertador duplicado)
+  if (MODO === "evolucao" && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync("evol.txt", new Date().toISOString());
   log(`FIM: ${env} enviadas · ${resultado.length - env} não enviadas`);
   await espera(3000);
   sock.end?.(undefined);
