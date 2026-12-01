@@ -167,6 +167,7 @@ async function main() {
       if (it.pdf && fs.existsSync(it.pdf)) {
         await espera(2500 + Math.random() * 2000);
         await sock.sendMessage(jid, { document: fs.readFileSync(it.pdf), mimetype: "application/pdf", fileName: it.pdf.split(/[\\/]/).pop() });
+        fs.rmSync(it.pdf, { force: true });   // enviado: o PDF não fica guardado (a etapa final também apaga a pasta pdf)
       }
       await sock.sendPresenceUpdate("paused", jid).catch(() => {});
       resultado.push({ base: it.base, status: "enviado", hora: new Date().toISOString() });
