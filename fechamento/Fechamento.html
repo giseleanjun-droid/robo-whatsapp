@@ -134,7 +134,7 @@
   </div>
 
   <div class="grid2">
-    <div class="panel"><div class="ph">📈 SLA no ano <span class="m">Anjun e Base da base × estado × meta</span></div><div class="cb"><canvas id="chAno"></canvas></div></div>
+    <div class="panel"><div class="ph">📈 SLA no ano <span class="m">SLA Anjun e SLA Base da base, mês a mês</span></div><div class="cb"><canvas id="chAno"></canvas></div></div>
     <div class="panel"><div class="ph">📦 Volume no ano <span class="m" id="mVol">pacotes com prazo no mês</span></div><div class="cb"><canvas id="chVol"></canvas></div></div>
   </div>
 
@@ -349,10 +349,31 @@
   // PDF: redesenha os gráficos no tamanho da folha A4 deitada para não esticar
   window.addEventListener('beforeprint', () => Object.values(CH).forEach(c => { const cheio = c.canvas.id === 'chDia'; c.resize(cheio ? 1030 : 510, 195); }));
   window.addEventListener('afterprint', () => Object.values(CH).forEach(c => c.resize()));
+  // número escrito em cima de cada ponto/barra (dataset com "rotulo"; "abaixo" escreve embaixo da bolinha)
+  const ROTULOS = { id: 'rotulos', afterDatasetsDraw(ch) {
+    const ctx = ch.ctx;
+    ch.data.datasets.forEach((ds, i) => {
+      if (!ds.rotulo) return;
+      const meta = ch.getDatasetMeta(i); if (meta.hidden) return;
+      meta.data.forEach((el, j) => {
+        const v = ds.data[j]; if (v == null) return;
+        ctx.save(); ctx.font = 'bold 10px Roboto, Arial, sans-serif'; ctx.textAlign = 'center';
+        ctx.fillStyle = ds.corRotulo || ds.borderColor || '#111827';
+        const barra = (ds.type || ch.config.type) === 'bar';
+        // duas linhas: o número vai em cima da bolinha mais alta e embaixo da mais baixa (não se sobrepõem)
+        const outro = ds.par != null ? ch.data.datasets[ds.par].data[j] : null;
+        const abaixo = !barra && (outro != null ? v < outro || (v === outro && ds.par < i) : ds.abaixo);
+        ctx.textBaseline = abaixo ? 'top' : 'bottom';
+        ctx.fillText(ds.rotulo(v), el.x, abaixo ? el.y + 7 : el.y - (barra ? 3 : 7));
+        ctx.restore();
+      });
+    });
+  } };
   function graf(id, cfg) {
     if (typeof Chart === 'undefined') return;   // sem a biblioteca de gráficos: desenha o resto da página
     if (CH[id]) CH[id].destroy();
-    cfg.options = Object.assign({ responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false } }, cfg.options);
+    cfg.options = Object.assign({ responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: 'index', intersect: false }, layout: { padding: { top: 16 } } }, cfg.options);
+    cfg.plugins = (cfg.plugins || []).concat([ROTULOS]);
     CH[id] = new Chart($(id), cfg);
   }
   const eixoPct = { suggestedMin: 60, max: 100, grid: { color: '#F3F4F6' }, ticks: { callback: v => v + '%', font: { size: 10 } } };
@@ -418,11 +439,10 @@
     const sBase = ms.map(m => sa(somar(fonteMes(m)))), sUF = ms.map(m => sa(somar(T.C.filter(r => r.mes === m && r.uf === uf))));
     const sBaseB = ms.map(m => sb(somar(fonteMes(m))));
     graf('chAno', { type: 'line', data: { labels: ms.map(m => MES3[m - 1]), datasets: [
-      { label: 'SLA Anjun ' + base, data: sBase.map(num1), borderColor: AZUL, backgroundColor: AZUL, borderWidth: 2, pointRadius: 4, tension: .25 },
-      { label: 'SLA Base ' + base, data: sBaseB.map(num1), borderColor: '#7C3AED', backgroundColor: '#7C3AED', borderWidth: 2, pointRadius: 4, tension: .25, borderDash: [5, 3] },
-      { label: 'Anjun estado ' + uf, data: sUF.map(num1), borderColor: CINZA, backgroundColor: CINZA, borderWidth: 2, pointRadius: 0, tension: .25 }, dsMeta(ms.length)] },
+      { label: 'SLA Anjun', data: sBase.map(num1), borderColor: AZUL, backgroundColor: AZUL, borderWidth: 2, pointRadius: 4, tension: .25, rotulo: v => String(v).replace('.', ',') + '%', par: 1 },
+      { label: 'SLA Base', data: sBaseB.map(num1), borderColor: '#7C3AED', backgroundColor: '#7C3AED', borderWidth: 2, pointRadius: 4, tension: .25, borderDash: [5, 3], rotulo: v => String(v).replace('.', ',') + '%', par: 0 }] },
       options: { plugins: { legend: { position: 'top', labels: { boxWidth: 14, font: { size: 11 } } }, tooltip: tipPct }, scales: { y: eixoPct, x: eixoX } } });
-    graf('chVol', { type: 'bar', data: { labels: ms.map(m => MES3[m - 1]), datasets: [{ label: 'Pacotes', data: ms.map(m => somar(fonteMes(m)).p), backgroundColor: AZUL, borderRadius: 4, maxBarThickness: 34 }] },
+    graf('chVol', { type: 'bar', data: { labels: ms.map(m => MES3[m - 1]), datasets: [{ label: 'Pacotes', data: ms.map(m => somar(fonteMes(m)).p), backgroundColor: AZUL, borderRadius: 4, maxBarThickness: 34, rotulo: v => nf(v), corRotulo: '#1E3A8A' }] },
       options: { plugins: { legend: { display: false } }, scales: { y: { grid: { color: '#F3F4F6' }, ticks: { font: { size: 10 } } }, x: eixoX } } });
 
     // dia a dia
@@ -464,7 +484,7 @@
     const PT = grupo(per, r => r.tipo).sort((x, y) => y.val - x.val);
     $('mPer').textContent = `${qPer} · ${rs(pv)}`;
     tabela('ptipo', [{ t: 'Tipo', v: l => l.k, f: 'b' }, { t: 'Ocorrências', v: l => l.qtd }, { t: 'R$', v: l => l.val, f: 'rs' }, { t: '% do R$', v: l => pv ? l.val / pv : 0, f: 'pcn' }], PT, { vazio: 'Nenhuma perda neste mês. 👏' });
-    graf('chPer', { type: 'bar', data: { labels: ms.map(m => MES3[m - 1]), datasets: [{ label: 'Perdas (R$)', data: ms.map(m => +dos(T.P, m).reduce((s, r) => s + r.val, 0).toFixed(2)), backgroundColor: '#EF4444', borderRadius: 4, maxBarThickness: 34 }] },
+    graf('chPer', { type: 'bar', data: { labels: ms.map(m => MES3[m - 1]), datasets: [{ label: 'Perdas (R$)', data: ms.map(m => +dos(T.P, m).reduce((s, r) => s + r.val, 0).toFixed(2)), backgroundColor: '#EF4444', borderRadius: 4, maxBarThickness: 34, rotulo: v => 'R$ ' + nf(v), corRotulo: '#991B1B' }] },
       options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => rs(c.raw) } } }, scales: { y: { grid: { color: '#F3F4F6' }, ticks: { font: { size: 10 } } }, x: eixoX } } });
     const PO = dos(T.PO, mes).sort((x, y) => y.val - x.val);
     $('pOnde').style.display = PO.length ? '' : 'none';
