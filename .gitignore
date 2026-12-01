@@ -15,3 +15,7 @@ __pycache__/
 # dados da malha (faixas de CEP / km das bases): so no repositorio PRIVADO
 MATRIZ/malha.csv
 *.csv
+
+# fechamento do mês (gerados na hora)
+pdf/
+fech.html

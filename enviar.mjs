@@ -163,6 +163,11 @@ async function main() {
       await sock.sendPresenceUpdate("composing", jid).catch(() => {});
       await espera(1500 + Math.random() * 2000);
       await sock.sendMessage(jid, { text: it.texto });
+      // fechamento do mês: o PDF da base logo depois da mensagem
+      if (it.pdf && fs.existsSync(it.pdf)) {
+        await espera(2500 + Math.random() * 2000);
+        await sock.sendMessage(jid, { document: fs.readFileSync(it.pdf), mimetype: "application/pdf", fileName: it.pdf.split(/[\\/]/).pop() });
+      }
       await sock.sendPresenceUpdate("paused", jid).catch(() => {});
       resultado.push({ base: it.base, status: "enviado", hora: new Date().toISOString() });
       log(it.base, "enviado");
@@ -181,6 +186,9 @@ async function main() {
   if (MODO === "expedicao" && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync("exped.txt", new Date().toISOString());
   // evolução do dia: trava por rodada (a mesma rodada não sai duas vezes, mesmo com o Despertador duplicado)
   if (MODO === "evolucao" && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync("evol.txt", new Date().toISOString());
+  // fechamento do mês: trava por mês · aviso de senha: trava por turno (só vai para o grupo de teste)
+  if (MODO === "fechamento" && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync("fech.txt", new Date().toISOString());
+  if (MODO === "senhas" && env > 0) fs.writeFileSync("senha.txt", new Date().toISOString());
   log(`FIM: ${env} enviadas · ${resultado.length - env} não enviadas`);
   await espera(3000);
   sock.end?.(undefined);

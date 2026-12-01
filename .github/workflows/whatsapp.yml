@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       modo:
-        description: "enviar | evolucao (evolução do dia: turno = 14h18_30-11) | expedicao (expedição do GO-74 por bairro) | grupos (só confere os grupos, não envia) | vigia (só testa a conexão) | parear (conectar o WhatsApp)"
+        description: "enviar | evolucao (evolução do dia: turno = 14h18_30-11) | fechamento (turno = AAAA-MM) | senhas (aviso de login no grupo de teste) | expedicao (expedição do GO-74 por bairro) | grupos (só confere os grupos, não envia) | vigia (só testa a conexão) | parear (conectar o WhatsApp)"
         default: "enviar"
       teste:
         description: "sim = TODAS as mensagens vão só para o grupo de teste (segredo WA_GRUPO_TESTE)"
@@ -44,7 +44,7 @@ jobs:
     env:
       TZ: America/Sao_Paulo
       MODO: ${{ github.event.schedule == '0 0 * * *' && 'vigia' || github.event.inputs.modo || 'enviar' }}
-      GRUPO_TESTE: ${{ github.event.inputs.teste == 'sim' && secrets.WA_GRUPO_TESTE || '' }}
+      GRUPO_TESTE: ${{ (github.event.inputs.teste == 'sim' || github.event.inputs.modo == 'senhas') && secrets.WA_GRUPO_TESTE || '' }}
       SO_BASES: ${{ github.event.inputs.so_bases || '' }}
       TURNO: ${{ github.event.inputs.turno || '' }}
       DRIVE_TOKEN: /tmp/segredos/sa.json
@@ -88,6 +88,19 @@ jobs:
           path: evol.txt
           key: wa-evol-${{ github.event.inputs.turno }}
           lookup-only: true
+
+      - name: Conferir marca do fechamento do mês / do aviso de login
+        id: marcaf
+        if: github.event.inputs.automatico == 'sim' && (env.MODO == 'fechamento' || env.MODO == 'senhas')
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.MODO == 'fechamento' && 'fech.txt' || 'senha.txt' }}
+          key: wa-${{ env.MODO }}-${{ github.event.inputs.turno }}
+          lookup-only: true
+
+      - name: Parar (este fechamento / aviso já foi enviado)
+        if: steps.marcaf.outputs.cache-hit == 'true'
+        run: echo "Já enviado. Nada a fazer." && echo "JA_ENVIOU=1" >> "$GITHUB_ENV"
 
       - name: Parar (a evolução desta rodada já foi enviada)
         if: steps.marcaevol.outputs.cache-hit == 'true'
@@ -162,7 +175,7 @@ jobs:
 
       - name: Ler a matriz do dia
         if: env.JA_ENVIOU != '1' && env.MODO != 'parear' && env.MODO != 'vigia'
-        run: python ${{ env.MODO == 'expedicao' && 'ler_expedicao.py' || 'ler_matriz.py' }}
+        run: python ${{ env.MODO == 'expedicao' && 'ler_expedicao.py' || (env.MODO == 'fechamento' && 'fechamento.py' || (env.MODO == 'senhas' && 'senhas.py' || 'ler_matriz.py')) }}
 
       - name: Nada de novo (pré-alerta sem caminhão novo desde a última checagem)
         if: env.JA_ENVIOU != '1' && hashFiles('sem_novidade.txt') != ''
@@ -196,6 +209,13 @@ jobs:
           path: evol.txt
           key: wa-evol-${{ github.event.inputs.turno }}
 
+      - name: Salvar marca do fechamento do mês / do aviso de login
+        if: always() && env.JA_ENVIOU != '1' && (hashFiles('fech.txt') != '' || hashFiles('senha.txt') != '')
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.MODO == 'fechamento' && 'fech.txt' || 'senha.txt' }}
+          key: wa-${{ env.MODO }}-${{ github.event.inputs.turno }}
+
       - name: Salvar marca do último pré-alerta enviado (evita reenviar o mesmo lote)
         if: always() && env.JA_ENVIOU != '1' && github.event.inputs.turno == 'agora' && hashFiles('agora_marca.txt') != ''
         run: mv agora_marca.txt agora_anterior.txt
@@ -227,4 +247,4 @@ jobs:
 
       - name: Apagar segredos e dados
         if: env.JA_ENVIOU != '1' && (always())
-        run: rm -rf /tmp/segredos auth codigo.txt mensagens.json resultado.json motivo.txt exped.txt evol.txt sem_novidade.txt agora_marca.txt agora_anterior.txt
+        run: rm -rf /tmp/segredos auth codigo.txt mensagens.json resultado.json motivo.txt exped.txt evol.txt fech.txt senha.txt fech.html pdf sem_novidade.txt agora_marca.txt agora_anterior.txt
