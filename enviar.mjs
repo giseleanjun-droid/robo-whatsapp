@@ -19,7 +19,7 @@ import pino from "pino";
 import * as B from "@whiskeysockets/baileys";
 
 const makeWASocket = B.makeWASocket || B.default?.default || B.default;
-const { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, Browsers } = B;
+const { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, Browsers } = B;
 
 const MODO = (process.env.MODO || "enviar").toLowerCase();
 const AUTH = process.env.AUTH_DIR || "auth";
@@ -32,7 +32,11 @@ const log = (...a) => console.log(new Date().toLocaleTimeString("pt-BR", { timeZ
 async function conectar() {
   const { state, saveCreds } = await useMultiFileAuthState(AUTH);
   let version;
-  try { ({ version } = await fetchLatestBaileysVersion()); } catch { /* usa a padrão da biblioteca */ }
+  // 01/12: versão ATUAL do WhatsApp Web (do site do WhatsApp). A do projeto da biblioteca ficou velha e o WhatsApp
+  // passou a recusar a conexão (erro 405 em todas as tentativas desde 30/11 21h). Se o site não responder, usa a da biblioteca.
+  try { if (fetchLatestWaWebVersion) ({ version } = await fetchLatestWaWebVersion()); } catch { version = undefined; }
+  if (!version) { try { ({ version } = await fetchLatestBaileysVersion()); } catch { /* usa a padrão da biblioteca */ } }
+  log("versão do WhatsApp Web:", (version || []).join("."));
   const sock = makeWASocket({
     version, auth: state, logger: pino({ level: "silent" }), browser: Browsers.ubuntu("Chrome"),
     markOnlineOnConnect: false, syncFullHistory: false, printQRInTerminal: false,
