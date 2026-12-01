@@ -185,7 +185,7 @@ def texto(X, diario, mensal, causas, perdas, painel="", agora=None, plano=None, 
     except ValueError:
         pass
     ontem, sp = hoje - dt.timedelta(days=1), hoje - dt.timedelta(days=8)
-    ano, mes = hoje.year, hoje.month
+    ano, mes = ontem.year, ontem.month   # 01/12: no dia 1 o "mês" é o que acabou de fechar
     mes_ant, ano_ant = (12, ano - 1) if mes == 1 else (mes - 1, ano)
 
     b = _tab(X.get("bases"))
@@ -215,8 +215,12 @@ def texto(X, diario, mensal, causas, perdas, painel="", agora=None, plano=None, 
     mtd = dm.groupby("base")[["pacotes", "no_prazo"]].sum()
     b["dem_mes"] = b["base"].map(mtd["pacotes"]).fillna(0)
     b["suc_mes"] = b["base"].map(mtd["no_prazo"]).fillna(0)
+    if not b["dem_ontem"].sum():   # 01/12: a rodada veio sem "ontem" (ex.: virada do mês) -> usa o dia a dia
+        do = d[d["data"] == ontem].groupby("base")[["pacotes", "no_prazo"]].sum()
+        b["dem_ontem"] = b["base"].map(do["pacotes"]).fillna(0)
+        b["suc_ontem"] = b["base"].map(do["no_prazo"]).fillna(0)
     R = b[num].sum()
-    sla_mes = _pct(R.suc_mes, R.dem_mes)
+    sla_mes, sla_ont = _pct(R.suc_mes, R.dem_mes), _pct(R.suc_ontem, R.dem_ontem)
     # SLA Base continua do motor (regra das 09h e prazo da cidade); a evolução diária não tem essas regras
     por_dia = d.groupby("data")[["pacotes", "no_prazo"]].sum()
     dias = [x for x in sorted(por_dia.index) if por_dia.loc[x, "pacotes"] > 0]
@@ -227,7 +231,7 @@ def texto(X, diario, mensal, causas, perdas, painel="", agora=None, plano=None, 
     taxa7 = j7["no_prazo"] / j7["pacotes"] if u7 and j7["pacotes"] else None
     vol7 = j7["pacotes"] / len(u7) if u7 else 0
     import calendar
-    restam = max(0, calendar.monthrange(ano, mes)[1] - hoje.day + 1)
+    restam = max(0, calendar.monthrange(ano, mes)[1] - ontem.day)
     vol = vol7 * restam
     proj = _pct(R.suc_mes + taxa7 * vol, R.dem_mes + vol) if taxa7 is not None else None
     maxp = _pct(R.suc_mes + vol, R.dem_mes + vol) if vol else None
