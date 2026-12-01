@@ -278,15 +278,16 @@ def texto(X, diario, mensal, causas, perdas, painel="", agora=None, plano=None, 
     L.append("")
     L.append(f"*SLA Anjun ontem ({SEM[ontem.weekday()]} {ontem:%d/%m}):* {_bola(sla_ont)} {_p(sla_ont)}"
              + (f" ({_seta(d_sp)} vs {SEM[sp.weekday()]} da semana passada)" if d_sp is not None else ""))
-    ln = f"*SLA do mês:* {_bola(sla_mes)} {_p(sla_mes)}"
+    rot = "do mês" if hoje.day > 1 else f"de {MES[mes]} (fechado)"   # dia 1: o mês que fechou
+    ln = f"*SLA {rot}:* {_bola(sla_mes)} {_p(sla_mes)}"
     if sla_ant is not None:
         ln += f" · {MES[mes_ant]} fechou {_p(sla_ant)}"
-    if proj is not None:
+    if proj is not None and restam:
         ln += f" · projeção {_p(proj)}"
     L.append(ln)
-    if maxp is not None and maxp < PERIGO:
+    if maxp is not None and maxp < PERIGO and restam:
         L.append(f"⚠️ 95% no mês já não é possível: o máximo é {_p(maxp)}")
-    L.append(f"*SLA Base do mês:* {_bola(sla_bm)} {_p(sla_bm)}")
+    L.append(f"*SLA Base {rot}:* {_bola(sla_bm)} {_p(sla_bm)}")
     if tot_bl:
         L.append(f"*Backlog:* {_n(tot_bl)} pacotes · {_p(_pct(venc, tot_bl), 0)} vencido · {_n(extr)} há +7 dias")
     if linha_perdas:
