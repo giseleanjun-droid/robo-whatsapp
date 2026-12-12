@@ -209,28 +209,32 @@ def aba_devolucao(caminho, base, dev):
         ws.append([])
         ws.append([f"🔄 NÃO PERTENCEM À BASE · {len(o)} pacote(s) · devolver ao HUB até {o['Devolver até'].iloc[0]}"])
         ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
-        cols = ["Número do Waybill", "Base correta (pré-entrega)", "Status do Pacote", "Último status em", "Conteúdo da Última Rota",
-                "Nome do Cliente Merchant", "Cidade do destinatário", "Devolver até"]
-        ws.append(["Waybill", "Base correta", "Status", "Último status em", "Último rastreio", "Cliente", "Cidade", "Devolver até"])
+        cols = [("Número do Waybill", "Waybill"), ("Base correta (pré-entrega)", "Base correta"), ("Último login", "Último login"),
+                ("Último movimento na base", "Bipado em"), ("Status do Pacote", "Status"), ("Conteúdo da Última Rota", "Último rastreio"),
+                ("Nome do Cliente Merchant", "Cliente"), ("Cidade do destinatário", "Cidade"), ("Devolver até", "Devolver até")]
+        cols = [c for c in cols if c[0] in o.columns]
+        ws.append([c[1] for c in cols])
         for c in ws[ws.max_row]:
             c.font, c.fill = Font(bold=True), cinza
-        for r in o[[c for c in cols if c in o.columns]].itertuples(index=False):
+        for r in o[[c[0] for c in cols]].itertuples(index=False):
             ws.append(list(r))
     if len(p):
         ws.append([])
         ws.append([f"⏰ DEVOLVER · {len(p)} pacote(s) · 1º INTERCEPTADOS e VENCIDOS = HOJE · 7+ dias na base = até 'Devolver até' (senão vira extravio)"])
         ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
-        cols = ["Número do Waybill", "Motivo devolução", "Dias na base", "Devolver até", "Status do Pacote", "Último status em",
-                "Conteúdo da Última Rota", "Nome do Cliente Merchant", "Cidade do destinatário"]
-        ws.append(["Waybill", "Motivo", "Dias na base", "Devolver até", "Status", "Último status em", "Último rastreio", "Cliente", "Cidade"])
+        cols = [("Número do Waybill", "Waybill"), ("Motivo devolução", "Motivo"), ("Dias na base", "Dias na base"), ("Devolver até", "Devolver até"),
+                ("Último login", "Último login"), ("Último movimento na base", "Bipado em"), ("Status do Pacote", "Status"),
+                ("Conteúdo da Última Rota", "Último rastreio"), ("Nome do Cliente Merchant", "Cliente"), ("Cidade do destinatário", "Cidade")]
+        cols = [c for c in cols if c[0] in p.columns]
+        ws.append([c[1] for c in cols])
         for c in ws[ws.max_row]:
             c.font, c.fill = Font(bold=True), cinza
-        for r in p[[c for c in cols if c in p.columns]].itertuples(index=False):
+        for r in p[[c[0] for c in cols]].itertuples(index=False):
             ws.append(list(r))
             if str(r[1]).startswith(("VENCIDO", "INTERCEPTADO")):
                 for c in ws[ws.max_row]:
                     c.fill = roxo if str(r[1]).startswith("INTERCEPTADO") else vermelho
-    for col, w in zip("ABCDEFGHI", (20, 30, 22, 18, 50, 36, 18, 16, 18)):
+    for col, w in zip("ABCDEFGHIJ", (20, 30, 13, 14, 20, 19, 22, 50, 36, 18)):
         ws.column_dimensions[col].width = w
     for row in ws.iter_rows(min_row=5):
         for c in row:
