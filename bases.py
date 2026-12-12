@@ -198,7 +198,7 @@ def aba_devolucao(caminho, base, dev):
     ws = wb.create_sheet("🚨 DEVOLUÇÃO URGENTE", 0)
     wb.active = 0
     ws.sheet_view.showGridLines = False
-    vermelho, cinza = PatternFill("solid", fgColor="FDE2E2"), PatternFill("solid", fgColor="E5E7EB")
+    vermelho, cinza, roxo = PatternFill("solid", fgColor="FDE2E2"), PatternFill("solid", fgColor="E5E7EB"), PatternFill("solid", fgColor="EDE3FB")
     ws.append([f"🚨 DEVOLUÇÃO URGENTE · {base} · levantamento do Express em {dev['quando']} (se já devolveu, desconsidere)"])
     ws.append(["⚠️ Pacote que não for devolvido no prazo vai gerar PERDA PARA A BASE no Controle de Perdas, com desconto do valor do pacote."])
     ws.append(["🚫 Não segurem em base pacotes que não pertencem a vocês: devolvam ao HUB na próxima expedição. Pacote parado em base errada vira EXTRAVIO."])
@@ -218,7 +218,7 @@ def aba_devolucao(caminho, base, dev):
             ws.append(list(r))
     if len(p):
         ws.append([])
-        ws.append([f"⏰ DEVOLVER NO PRAZO · {len(p)} pacote(s) · VENCIDO = devolver HOJE · os demais até a data de 'Devolver até'"])
+        ws.append([f"⏰ DEVOLVER · {len(p)} pacote(s) · 1º INTERCEPTADOS e VENCIDOS = HOJE · 7+ dias na base = até 'Devolver até' (senão vira extravio)"])
         ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
         cols = ["Número do Waybill", "Motivo devolução", "Dias na base", "Devolver até", "Status do Pacote", "Último status em",
                 "Conteúdo da Última Rota", "Nome do Cliente Merchant", "Cidade do destinatário"]
@@ -227,9 +227,9 @@ def aba_devolucao(caminho, base, dev):
             c.font, c.fill = Font(bold=True), cinza
         for r in p[[c for c in cols if c in p.columns]].itertuples(index=False):
             ws.append(list(r))
-            if str(r[1]).startswith("VENCIDO"):
+            if str(r[1]).startswith(("VENCIDO", "INTERCEPTADO")):
                 for c in ws[ws.max_row]:
-                    c.fill = vermelho
+                    c.fill = roxo if str(r[1]).startswith("INTERCEPTADO") else vermelho
     for col, w in zip("ABCDEFGHI", (20, 30, 22, 18, 50, 36, 18, 16, 18)):
         ws.column_dimensions[col].width = w
     for row in ws.iter_rows(min_row=5):
