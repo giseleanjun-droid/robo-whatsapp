@@ -11,6 +11,7 @@ on:
     - cron: "13 12 * * *"     # 09:13
     - cron: "41 12 * * *"     # 09:41
     - cron: "17 13 * * *"     # 10:17
+    - cron: "30 11 * * *"     # 08:30 AVISO DE DEVOLUÇÃO (aba 📲 MENSAGENS da planilha de devolução; só se for de hoje)
     - cron: "0 0 * * *"       # 21:00 VIGIA: só confere se o WhatsApp continua conectado (não envia)
   workflow_dispatch:
     inputs:
@@ -43,7 +44,9 @@ jobs:
     timeout-minutes: 120
     env:
       TZ: America/Sao_Paulo
-      MODO: ${{ github.event.schedule == '0 0 * * *' && 'vigia' || github.event.inputs.modo || 'enviar' }}
+      EVENTO: ${{ github.event_name }}
+      AVISO_INICIO: "2026-12-13"   # 12/12 o aviso foi mandado à mão (antes da trava diária existir)
+      MODO: ${{ github.event.schedule == '0 0 * * *' && 'vigia' || (github.event.schedule == '30 11 * * *' && 'aviso' || (github.event.inputs.modo || 'enviar')) }}
       GRUPO_TESTE: ${{ (github.event.inputs.teste == 'sim' || github.event.inputs.modo == 'senhas') && secrets.WA_GRUPO_TESTE || '' }}
       SO_BASES: ${{ github.event.inputs.so_bases || '' }}
       TURNO: ${{ github.event.inputs.turno || '' }}
@@ -70,6 +73,19 @@ jobs:
           path: enviado.txt
           key: wa-enviado-${{ steps.dia.outputs.data }}
           lookup-only: true
+
+      - name: Conferir marca do aviso de devolução do dia
+        id: marcaaviso
+        if: env.MODO == 'aviso' && github.event.inputs.teste != 'sim' && github.event.inputs.so_bases == ''
+        uses: actions/cache/restore@v4
+        with:
+          path: aviso.txt
+          key: wa-aviso-${{ steps.dia.outputs.data }}
+          lookup-only: true
+
+      - name: Parar (aviso de devolução de hoje já enviado)
+        if: steps.marcaaviso.outputs.cache-hit == 'true'
+        run: echo "Aviso de devolução de hoje já enviado. Nada a fazer." && echo "JA_ENVIOU=1" >> "$GITHUB_ENV"
 
       - name: Conferir marca da expedição do turno
         id: marcaexp
@@ -195,6 +211,13 @@ jobs:
           path: enviado.txt
           key: wa-enviado-${{ steps.dia.outputs.data }}
 
+      - name: Salvar marca do aviso de devolução do dia
+        if: always() && env.JA_ENVIOU != '1' && hashFiles('aviso.txt') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: aviso.txt
+          key: wa-aviso-${{ steps.dia.outputs.data }}
+
       - name: Salvar marca da expedição do turno
         if: always() && env.JA_ENVIOU != '1' && hashFiles('exped.txt') != ''
         uses: actions/cache/save@v4
@@ -247,4 +270,4 @@ jobs:
 
       - name: Apagar segredos e dados
         if: env.JA_ENVIOU != '1' && (always())
-        run: rm -rf /tmp/segredos auth codigo.txt mensagens.json resultado.json motivo.txt exped.txt evol.txt fech.txt senha.txt fech.html pdf sem_novidade.txt agora_marca.txt agora_anterior.txt
+        run: rm -rf /tmp/segredos auth codigo.txt aviso.txt mensagens.json resultado.json motivo.txt exped.txt evol.txt fech.txt senha.txt fech.html pdf sem_novidade.txt agora_marca.txt agora_anterior.txt
