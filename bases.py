@@ -286,7 +286,7 @@ def main():
         for r in d.get("ACAREACOES") or []:
             acareacoes_por_base.setdefault(r.get("siteName"), []).append(r)
         agora = dt.datetime.now(ZoneInfo("America/Sao_Paulo"))
-        if agora.hour >= 10 or S["hoje"].date() >= agora.date() or time.time() > fim:
+        if agora.hour >= 10 or S["hoje"].date() >= agora.date() or time.time() > fim or os.environ.get("SEM_ESPERA") == "1":
             break
         print(f"dados ainda de {S['hoje']:%d/%m %H:%M}: esperando o robô das 04h terminar…", flush=True)
         time.sleep(180)

@@ -16,6 +16,9 @@ on:
       so_bases:
         description: "Opcional: só estas bases (ex.: GO-W-D001 AC-W-D002)"
         default: ""
+      sem_espera:
+        description: "sim = grava já com os dados que estão no Drive (não espera a rodada das 04h)"
+        default: "nao"
 
 permissions:
   contents: read
@@ -33,6 +36,7 @@ jobs:
       DRIVE_TOKEN: /tmp/segredos/sa.json
       PASTA_SLA: ${{ secrets.PASTA_SLA }}
       SO_BASES: ${{ github.event.inputs.so_bases || '' }}
+      SEM_ESPERA: ${{ github.event.inputs.sem_espera == 'sim' && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
