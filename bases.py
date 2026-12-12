@@ -149,6 +149,95 @@ def aba_expedido(caminho, base, exped):
     wb.save(caminho)
 
 
+NOME_DEVOLUCAO = os.environ.get("AVISO_PLANILHA", "Devolução de pacotes - bases")   # planilha GERAL (privada) na pasta do SLA
+DEVOLUCAO_VALE_DIAS = 3   # levantamento mais velho que isso não entra (evita cobrar lista vencida)
+
+
+def ler_devolucao(svc, pasta):
+    """Planilha geral de devolução (levantamento do Express feito no notebook) -> {"quando", "outra": df, "prazo": df}.
+    Só a fonte: cada base recebe na planilha DELA só as linhas dela (aba 🚨 DEVOLUÇÃO URGENTE)."""
+    import datetime as dt
+    import re
+    import pandas as pd
+    q = (f"'{pasta}' in parents and name = '{NOME_DEVOLUCAO}' and trashed = false "
+         "and mimeType = 'application/vnd.google-apps.spreadsheet'")
+    f = svc.files().list(q=q, fields="files(id)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute()["files"]
+    if not f:
+        return None
+    x = pd.read_excel(io.BytesIO(exportar_xlsx(svc, f[0]["id"])), sheet_name=None, dtype=str, header=None)
+    aviso = " ".join(str(v) for v in x.get("📢 AVISO", pd.DataFrame()).fillna("").values.ravel())
+    m = re.search(r"Atualizado em (\d{2}/\d{2}/\d{4} \d{2}:\d{2})", aviso)
+    if not m:
+        return None
+    quando = dt.datetime.strptime(m.group(1), "%d/%m/%Y %H:%M")
+    if (dt.datetime.now() - quando).days > DEVOLUCAO_VALE_DIAS:
+        print(f"devolução: levantamento de {m.group(1)} tem mais de {DEVOLUCAO_VALE_DIAS} dias, aba não incluída")
+        return None
+
+    def tab(nome):
+        t = x.get(nome)
+        if t is None or t.empty:
+            return pd.DataFrame()
+        t.columns = t.iloc[0]
+        return t.iloc[1:].fillna("")
+    return {"quando": m.group(1), "outra": tab("🔄 NÃO PERTENCE À BASE"), "prazo": tab("⏰ DEVOLVER (PRAZO)")}
+
+
+def aba_devolucao(caminho, base, dev):
+    """Acrescenta a aba "🚨 DEVOLUÇÃO URGENTE" (1ª aba) só com os pacotes DESTA base: os que não pertencem a ela
+    (Ponto de entrada = base, Ponto de pré-entrega = outra) e os dela que vencem/venceram os 20 dias na base."""
+    from openpyxl import load_workbook
+    from openpyxl.styles import Font, PatternFill, Alignment
+    o = dev["outra"]
+    o = o[o.get("Base que recebeu (entrada)", "") == base] if len(o) else o
+    p = dev["prazo"]
+    p = p[p.get("Base", "") == base] if len(p) else p
+    if not len(o) and not len(p):
+        return
+    wb = load_workbook(caminho)
+    ws = wb.create_sheet("🚨 DEVOLUÇÃO URGENTE", 0)
+    wb.active = 0
+    ws.sheet_view.showGridLines = False
+    vermelho, cinza = PatternFill("solid", fgColor="FDE2E2"), PatternFill("solid", fgColor="E5E7EB")
+    ws.append([f"🚨 DEVOLUÇÃO URGENTE · {base} · levantamento do Express em {dev['quando']} (se já devolveu, desconsidere)"])
+    ws.append(["⚠️ Pacote que não for devolvido no prazo vai gerar PERDA PARA A BASE no Controle de Perdas, com desconto do valor do pacote."])
+    ws.append(["🚫 Não segurem em base pacotes que não pertencem a vocês: devolvam ao HUB na próxima expedição. Pacote parado em base errada vira EXTRAVIO."])
+    ws.cell(1, 1).font = Font(bold=True, size=13)
+    for r in (2, 3):
+        ws.cell(r, 1).font = Font(bold=True, color="C00000")
+    if len(o):
+        ws.append([])
+        ws.append([f"🔄 NÃO PERTENCEM À BASE · {len(o)} pacote(s) · devolver ao HUB até {o['Devolver até'].iloc[0]}"])
+        ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
+        cols = ["Número do Waybill", "Base correta (pré-entrega)", "Status do Pacote", "Último status em", "Conteúdo da Última Rota",
+                "Nome do Cliente Merchant", "Cidade do destinatário", "Devolver até"]
+        ws.append(["Waybill", "Base correta", "Status", "Último status em", "Último rastreio", "Cliente", "Cidade", "Devolver até"])
+        for c in ws[ws.max_row]:
+            c.font, c.fill = Font(bold=True), cinza
+        for r in o[[c for c in cols if c in o.columns]].itertuples(index=False):
+            ws.append(list(r))
+    if len(p):
+        ws.append([])
+        ws.append([f"⏰ DEVOLVER NO PRAZO · {len(p)} pacote(s) · VENCIDO = devolver HOJE · os demais até a data de 'Devolver até'"])
+        ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
+        cols = ["Número do Waybill", "Motivo devolução", "Dias na base", "Devolver até", "Status do Pacote", "Último status em",
+                "Conteúdo da Última Rota", "Nome do Cliente Merchant", "Cidade do destinatário"]
+        ws.append(["Waybill", "Motivo", "Dias na base", "Devolver até", "Status", "Último status em", "Último rastreio", "Cliente", "Cidade"])
+        for c in ws[ws.max_row]:
+            c.font, c.fill = Font(bold=True), cinza
+        for r in p[[c for c in cols if c in p.columns]].itertuples(index=False):
+            ws.append(list(r))
+            if str(r[1]).startswith("VENCIDO"):
+                for c in ws[ws.max_row]:
+                    c.fill = vermelho
+    for col, w in zip("ABCDEFGHI", (20, 30, 22, 18, 50, 36, 18, 16, 18)):
+        ws.column_dimensions[col].width = w
+    for row in ws.iter_rows(min_row=5):
+        for c in row:
+            c.alignment = Alignment(vertical="top")
+    wb.save(caminho)
+
+
 COMPLAINT_TYPE = {0: "Fake delivery", 1: "Reclamação Comercial", 2: "Reclame Aqui"}
 
 
@@ -226,6 +315,15 @@ def main():
         except Exception as e:
             print(f"contatos do SRM (CSV manual): não lidos ({e})")
 
+    # devolução urgente: levantamento do Express (planilha geral privada) -> aba só da base
+    dev = None
+    try:
+        dev = ler_devolucao(svc, os.environ["PASTA_SLA"])
+        if dev:
+            print(f"devolução: levantamento de {dev['quando']} ({len(dev['outra'])} de outra base, {len(dev['prazo'])} no prazo)")
+    except Exception as e:
+        print(f"devolução: não lida ({e})")
+
     so = set(os.environ.get("SO_BASES", "").upper().split())
     alvo = {n[:-len(SUFIXO)].strip().upper(): f["id"] for n, f in arquivos.items() if n.endswith(SUFIXO)}
     if so:
@@ -246,6 +344,8 @@ def main():
                 if exped is not None:
                     aba_expedido(p, base, exped)
                 aba_acareacao(p, base, acareacoes_por_base.get(base) or [])
+                if dev:
+                    aba_devolucao(p, base, dev)
                 s.files().update(fileId=fid, media_body=MediaFileUpload(str(p), mimetype=XLSX, resumable=False),
                                  supportsAllDrives=True).execute()
                 p.unlink(missing_ok=True)
