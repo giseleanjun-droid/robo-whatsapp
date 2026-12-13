@@ -34,15 +34,17 @@ def main():
     m = lm.aba(s, fid, "📲 MENSAGENS")
     m.columns = [lm.norm(c) for c in m.columns]
     hoje = dt.datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%Y-%m-%d")
-    if os.environ.get("EVENTO") == "schedule" and hoje < os.environ.get("AVISO_INICIO", ""):
-        (AQUI / "sem_novidade.txt").write_text("aviso já enviado à mão hoje", encoding="utf-8")
-        print(f"aviso automático só começa em {os.environ['AVISO_INICIO']} (hoje já foi enviado manualmente)")
-        return
     if os.environ.get("IGNORAR_DATA") != "1":
         m = m[m["data"].astype(str).str[:10] == hoje]
     if m.empty:
         lm.parar(f"nenhuma mensagem de hoje ({hoje}) na aba 📲 MENSAGENS de '{nome}'")
     textos = dict(zip(m["base"].astype(str), m["mensagem"].astype(str)))
+    # 16h (turno da tarde): mesmo levantamento do dia (atualizado às 15h quando a sessão do Express está válida) como REFORÇO
+    if os.environ.get("TURNO") == "tarde":
+        topo = ("⏰ *REFORÇO DA TARDE – DEVOLVAM HOJE*\n"
+                "Estes pacotes ainda constam na base de vocês. Separem e devolvam ao HUB na próxima expedição: "
+                "pacote parado vira *extravio* e *perda para a base*.\n\n")
+        textos = {b: topo + t for b, t in textos.items()}
 
     grupos = {}
     gid = lm.achar(s, pasta, lm.NOME_GRUPOS)
