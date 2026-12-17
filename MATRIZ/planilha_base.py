@@ -42,6 +42,8 @@ def _tiktok_vermelho(ws, cols, n):
     L = get_column_letter(cols.index("Embarcador") + 1)
     ws.conditional_formatting.add(f"{L}3:{L}{n}", FormulaRule(
         formula=[f'{L}3="{motor.PRIORIDADE}"'], fill=FILL(COR_TK), font=Font(color=BRANCO, bold=True)))
+    ws.conditional_formatting.add(f"{L}3:{L}{n}", FormulaRule(   # SHEIN em preto (16/12: só os embarcadores coloridos)
+        formula=[f'{L}3="SHEIN"'], fill=FILL("000000"), font=Font(color=BRANCO, bold=True)))
 
 
 def _cor_sla(v):
@@ -187,7 +189,7 @@ def aba_sla_pacotes(wb, base, S, carimbo):
     cont = l["PRAZO ANJUN"].value_counts()
     ws.cell(1, 1, f"{carimbo}  ·  🔴 {cont.get(motor.PZ_ATRASADO, 0)} atrasado · 🟡 {cont.get(motor.PZ_HOJE, 0)} hoje · "
                   f"🟢 {cont.get(motor.PZ_AMANHA, 0)} amanhã · 🔵 {cont.get(motor.PZ_SEMANA, 0)} semana  ·  "
-                  f"TIKTOK em vermelho").font = Font(size=9, bold=True)
+                  f"embarcador: TIKTOK em vermelho · SHEIN em preto").font = Font(size=9, bold=True)
     ws.sheet_view.showGridLines = False
     if l.empty:
         ws.cell(3, 1, "Zerado! ✅")
@@ -198,9 +200,7 @@ def aba_sla_pacotes(wb, base, S, carimbo):
     n = len(l) + 2
     cols = list(l.columns)
     _centralizar(ws, 3, n, len(cols))
-    # cor só nos avisos: prazo (Anjun e Base) e a célula TIKTOK
-    _texto_regras(ws, f"A3:B{n}", [("ATRASADO", "CC0000", BRANCO), ("HOJE", "FF9900", None),
-                                   ("AMANH", "D9EAD3", None), ("SEMANA", "CFE2F3", None)])
+    # 16/12 (pedido da Gisele): cor só no embarcador (TIKTOK vermelho, SHEIN preto); prazos sem cor
     _tiktok_vermelho(ws, cols, n)
 
 
