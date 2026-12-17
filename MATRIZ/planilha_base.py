@@ -95,12 +95,8 @@ def aba_sla_resultados(wb, base, S, carimbo):
 
     _card(ws, 2, 1, f"SLA MÊS ANJUN\n{_pct(k['sla_a_mes'])}", _cor_sla(k["sla_a_mes"]))
     _card(ws, 2, 3, f"SLA MÊS BASE\n{_pct(k['sla_b_mes'])}", _cor_sla(k["sla_b_mes"]))
-    if "sla_m_mes" in k:
-        _card(ws, 2, 9, f"📏 SLA MALHA (km)\n{_pct(k['sla_m_mes'])}", _cor_sla(k["sla_m_mes"]))
-    for i, emb in enumerate(motor.DESTAQUES):
-        a = eb.at[emb, "sla_a_mes"] if emb in eb.index else np.nan
-        b = eb.at[emb, "sla_b_mes"] if emb in eb.index else np.nan
-        _card(ws, 2, 5 + i * 2, f"{emb} · SLA MÊS\nAnjun {_pct(a)} · Base {_pct(b)}", _cor_sla(a))
+    # 16/12 (pedido da Gisele): na planilha da base saem os cards SHEIN/TIKTOK/MALHA e as linhas SHEIN/TIKTOK/Malha
+    # dos blocos abaixo (a dash continua mostrando tudo)
     lin = 5
 
     dia = f"{S['hoje']:%d/%m}"
@@ -108,21 +104,12 @@ def aba_sla_resultados(wb, base, S, carimbo):
            "🟢 AMANHÃ", "🔵 SEMANA", "🏢 NA BASE", "🏍️ EM ROTA", "🚨 +7 DIAS"]
     linhas = [["GERAL", k["dem_hoje"], k["suc_hoje"], k["dem_hoje"] - k["suc_hoje"], k["backlog"], k["atrasado"], k["hoje"],
                k["amanha"], k["semana"], k["na_base"], k["em_rota"], k["extravio"]]]
-    for emb in motor.DESTAQUES:
-        linhas.append([emb, e(emb, "dem_hoje"), e(emb, "suc_hoje"), e(emb, "dem_hoje") - e(emb, "suc_hoje"), e(emb, "backlog"),
-                       e(emb, "atrasado"), e(emb, "hoje"), e(emb, "amanha"), e(emb, "semana"), e(emb, "na_base"),
-                       e(emb, "em_rota"), e(emb, "extravio")])
     lin = _bloco(ws, lin, "Gestão do dia da Base 🚀", cab, linhas)
 
     cab = ["TOTAL", "PACOTES DO MÊS (ANJUN)", "✅ SUCESSO", "❌ FALHA", "SLA ANJUN", "SLA BASE", "SLA ANJUN ONTEM",
            "SLA BASE ONTEM", "CHEGOU VENCIDO", "📏 SLA MALHA (km)", "📏 MALHA ONTEM"]
     linhas = [["GERAL", k["dem_mes"], k["suc_mes"], k["dem_mes"] - k["suc_mes"], k["sla_a_mes"], k["sla_b_mes"],
                k["sla_a_ontem"], k["sla_b_ontem"], k["cv_mes"], k.get("sla_m_mes"), k.get("sla_m_ontem")]]
-    for emb in motor.DESTAQUES:
-        if emb in eb.index:
-            r = eb.loc[emb]
-            linhas.append([emb, r["dem_mes"], r["suc_mes"], r["dem_mes"] - r["suc_mes"], r["sla_a_mes"], r["sla_b_mes"],
-                           r["sla_a_ontem"], r["sla_b_ontem"], r["cv_mes"], r.get("sla_m_mes"), r.get("sla_m_ontem")])
     ini = lin + 2
     lin = _bloco(ws, lin, "Acumulado do mês 🚀", cab, linhas, formatos={5: F_PCT, 6: F_PCT, 7: F_PCT, 8: F_PCT, 10: F_PCT, 11: F_PCT})
     _semaforo(ws, f"E{ini}:H{ini + len(linhas) - 1}")
@@ -136,11 +123,7 @@ def aba_sla_resultados(wb, base, S, carimbo):
     def taxa(a, b, x):
         return (g(a, x) / g(b, x)) if g(b, x) else None
     linhas = [["SLA Anjun %"] + [taxa("suc", "dem", x) for x in dias],
-              ["SLA Base %"] + [taxa("sucb", "demb", x) for x in dias],
-              ["📏 SLA Malha (km) %"] + [taxa("sucm", "demm", x) for x in dias]]
-    for emb in motor.DESTAQUES:
-        linhas.append([f"{emb} · SLA Anjun %"] + [taxa(f"suc_{emb}", f"dem_{emb}", x) for x in dias])
-        linhas.append([f"{emb} · SLA Base %"] + [taxa(f"sucb_{emb}", f"demb_{emb}", x) for x in dias])
+              ["SLA Base %"] + [taxa("sucb", "demb", x) for x in dias]]
     n_pct = len(linhas)
     for rot, c in [("Pacotes do dia SLA Anjun", "dem"), ("Não entregues SLA Anjun", None), ("Entregue (Baixas)", "entregue"),
                    ("Recebido", "recebido"), (f"Recebido após {motor.HORA_CORTE:02d}h", "recebido_apos9"),
