@@ -107,13 +107,12 @@ def aba_sla_resultados(wb, base, S, carimbo):
     lin = _bloco(ws, lin, "Gestão do dia da Base 🚀", cab, linhas)
 
     cab = ["TOTAL", "PACOTES DO MÊS (ANJUN)", "✅ SUCESSO", "❌ FALHA", "SLA ANJUN", "SLA BASE", "SLA ANJUN ONTEM",
-           "SLA BASE ONTEM", "CHEGOU VENCIDO", "📏 SLA MALHA (km)", "📏 MALHA ONTEM"]
+           "SLA BASE ONTEM", "CHEGOU VENCIDO"]
     linhas = [["GERAL", k["dem_mes"], k["suc_mes"], k["dem_mes"] - k["suc_mes"], k["sla_a_mes"], k["sla_b_mes"],
-               k["sla_a_ontem"], k["sla_b_ontem"], k["cv_mes"], k.get("sla_m_mes"), k.get("sla_m_ontem")]]
+               k["sla_a_ontem"], k["sla_b_ontem"], k["cv_mes"]]]
     ini = lin + 2
-    lin = _bloco(ws, lin, "Acumulado do mês 🚀", cab, linhas, formatos={5: F_PCT, 6: F_PCT, 7: F_PCT, 8: F_PCT, 10: F_PCT, 11: F_PCT})
+    lin = _bloco(ws, lin, "Acumulado do mês 🚀", cab, linhas, formatos={5: F_PCT, 6: F_PCT, 7: F_PCT, 8: F_PCT})
     _semaforo(ws, f"E{ini}:H{ini + len(linhas) - 1}")
-    _semaforo(ws, f"J{ini}:K{ini + len(linhas) - 1}")
 
     # dia a dia
     d = S["diario"]
