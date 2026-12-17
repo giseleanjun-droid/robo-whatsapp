@@ -200,7 +200,9 @@ def aba_sla_pacotes(wb, base, S, carimbo):
     n = len(l) + 2
     cols = list(l.columns)
     _centralizar(ws, 3, n, len(cols))
-    # 16/12 (pedido da Gisele): cor só no embarcador (TIKTOK vermelho, SHEIN preto); prazos sem cor
+    # cor nos avisos: prazo (Anjun e Base) em evidência e o embarcador (TIKTOK vermelho, SHEIN preto)
+    _texto_regras(ws, f"A3:B{n}", [("ATRASADO", "CC0000", BRANCO), ("HOJE", "FF9900", None),
+                                   ("AMANH", "D9EAD3", None), ("SEMANA", "CFE2F3", None)])
     _tiktok_vermelho(ws, cols, n)
 
 
