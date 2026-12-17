@@ -315,6 +315,10 @@ def aba_bl_pacotes(wb, base, B, carimbo, anterior=None):
     c_onde = get_column_letter(cols.index("ONDE ESTÁ") + 1)
     _texto_regras(ws, f"{c_onde}3:{c_onde}{n}", [("ROTA", "CFE2F3", None), ("ESTOQUE", "FFF2CC", None), ("OUTRA", "EAD1DC", None)])
     _tiktok_vermelho(ws, cols, n)
+    if "Mensagem pronta (copiar)" in cols:   # 16/12: alinhada à esquerda (centralizada, o texto cobria a coluna do Telefone)
+        j = cols.index("Mensagem pronta (copiar)") + 1
+        for i in range(3, n + 1):
+            ws.cell(i, j).alignment = Alignment(horizontal="left", vertical="center")
     _contato_whatsapp(ws, cols, n, anterior or {})
     _resposta_cliente(ws, cols, n, anterior or {})
 
