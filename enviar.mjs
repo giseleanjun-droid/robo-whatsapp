@@ -190,6 +190,7 @@ async function main() {
   // fechamento do mês: trava por mês · aviso de senha: trava por turno (só vai para o grupo de teste)
   if (MODO === "fechamento" && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync("fech.txt", new Date().toISOString());
   if (MODO === "senhas" && env > 0) fs.writeFileSync("senha.txt", new Date().toISOString());
+  if (MODO === "plano" && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync("plano.txt", new Date().toISOString());
   // aviso de devolução: trava por dia (o automático das 08:30 não repete o que já foi mandado no dia)
   if (MODO === "aviso" && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync("aviso.txt", new Date().toISOString());
   log(`FIM: ${env} enviadas · ${resultado.length - env} não enviadas`);
