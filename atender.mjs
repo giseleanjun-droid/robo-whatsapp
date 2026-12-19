@@ -387,12 +387,25 @@ async function pedidoDaBase(base, jid, m, texto) {
     if (!p) return;
     delete st.perguntas[p.id];
     const orig = citar(p.key, p.texto);
+    if (p.tipo === "dev") {   // grupo com duas bases: 1/2 escolhe a base do código de devolução
+      const b = p.bases[Number(resp[1]) - 1];
+      return b ? codigoDevolucao(b, jid, orig) : undefined;
+    }
     return proporVirada(base, jid, p.ajs, orig, resp[1] === "2" ? p.texto + " " + t : p.texto, resp[1] === "2");
   }
   if (RX_DEV.test(t) && !ajs.length) {
     // grupo com mais de uma base: código da base citada na mensagem, ou de todas
-    const lista = base.split("/"), cit = baseCitada(t);
-    for (const b of cit && lista.includes(cit) ? [cit] : lista) await codigoDevolucao(b, jid, m);
+    const lista = base.split("/");
+    if (lista.length === 1) return codigoDevolucao(base, jid, m);
+    // a base foi citada (completa ou curta: "FQ003", "fq 3", "D052", "052")?
+    const nt = norm(t).replace(/[\s-]/g, "");
+    const cit = lista.find((b) => { const [, tipo, n] = /-W-([A-Z]+)(\d+)$/.exec(b) || []; return tipo && new RegExp(`${tipo.toLowerCase()}0*${Number(n)}(?!\\d)`).test(nt); })
+      || lista.find((b) => nt.includes(String(Number(b.slice(-3))).padStart(3, "0")));
+    if (cit) return codigoDevolucao(cit, jid, m);
+    const r = await enviar(jid, { text: `🔑 Este grupo atende ${lista.length} bases. Para qual base é o código de devolução?\n\n${lista.map((b, i) => `*${i + 1}* = ${b}`).join("\n")}\n\nResponda com o número (de preferência respondendo esta mensagem).` }, m);
+    const id = r?.key?.id || String(agora());
+    st.perguntas[id] = { id, jid, base, tipo: "dev", bases: lista, key: m.key, texto: t.slice(0, 200), ts: agora() };
+    log(base, "pergunta de base do código enviada");
     return;
   }
   if (!ajs.length) { log(base, "mensagem sem pedido: ignorada"); return; }
