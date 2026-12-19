@@ -268,7 +268,7 @@ async function mandarEtiquetas(base, jid, ajs, quoted, titulo) {
   if (!pdf) return enviar(jid, { text: `⚠️ Não encontrei a etiqueta de: ${falta.join(", ")}\nConfira o número da AJ.` }, quoted);
   if (!titulo) {   // pacote cadastrado em outra base: avisa junto (pode ter caído na base errada)
     const outras = ok.map((a) => [a, ped.get(a)?.preDeliverStationName || ""]).filter(([, b]) => b && b !== base);
-    if (outras.length) txt += `\n\n📍 ${outras.map(([a, b]) => `${a} *não pertence à ${base}* (é da *${b}*)`).join("\n📍 ")}\nColoquem a etiqueta nova e *coloquem para devolução* como pacote que não pertence à base (assim o step fica correto).`;
+    if (outras.length) txt += `\n\n📍 ${outras.map(([a, b]) => `${a} *não pertence à ${base}* (é da *${b}*)`).join("\n📍 ")}\nColoquem a etiqueta nova e *coloquem para devolução* como pacote que não pertence à base.`;
   }
   const hora = new Date().toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).replace(":", "h");
   await enviar(jid, { document: pdf, mimetype: "application/pdf", fileName: `etiquetas_${base}_${hora}.pdf`, caption: txt }, quoted);
@@ -355,7 +355,7 @@ async function executarVirada(id, outra) {
     const destinos = [...new Set(feitos.map((a) => outra || p.itens.find((i) => i.aj === a)?.destino || ""))];
     await mandarEtiquetas(p.base, p.jid, feitos, citar(p.key, p.texto),
       `✅ *Cadastro corrigido* · ${feitos.length} pacote${feitos.length > 1 ? "s" : ""} → ${destinos.join(", ")}\n🏷️ Etiqueta${feitos.length > 1 ? "s" : ""} nova${feitos.length > 1 ? "s" : ""} em anexo.` +
-      (destinos.some((d) => d && d !== p.base) ? `\n\n📍 Não pertence${feitos.length > 1 ? "m" : ""} à ${p.base}: coloquem a etiqueta nova e *coloquem para devolução* como pacote que não pertence à base (assim o step fica correto).` : ""));
+      (destinos.some((d) => d && d !== p.base) ? `\n\n📍 Não pertence${feitos.length > 1 ? "m" : ""} à ${p.base}: coloquem a etiqueta nova e *coloquem para devolução* como pacote que não pertence à base.` : ""));
   }
   if (falhas.length) await enviar(p.jid, { text: `⚠️ Não consegui virar: ${falhas.join(", ")}` }, citar(p.key, p.texto));
   await paraMim(`✅ Virada #${id}: ${feitos.length} virado(s)${falhas.length ? ` · ${falhas.length} com erro:\n${falhas.join("\n")}` : ""}`);
