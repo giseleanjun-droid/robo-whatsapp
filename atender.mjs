@@ -264,7 +264,9 @@ async function mandarEtiquetas(base, jid, ajs, quoted, titulo) {
   }
   const hora = new Date().toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).replace(":", "h");
   await enviar(jid, { document: pdf, mimetype: "application/pdf", fileName: `etiquetas_${base}_${hora}.pdf`, caption: txt }, quoted);
-  log(base, `etiquetas enviadas: ${ok.length} (sem etiqueta: ${falta.length})`);
+  const porBase = {};
+  for (const a of ok) { const b = ped.get(a)?.preDeliverStationName || "?"; porBase[b] = (porBase[b] || 0) + 1; }
+  log(base, `etiquetas enviadas: ${ok.length} (sem etiqueta: ${falta.length}) · cadastro: ${Object.entries(porBase).map(([b, n]) => `${b}=${n}`).join(", ")}`);
 }
 
 async function proporVirada(base, jid, ajs, m, texto) {
