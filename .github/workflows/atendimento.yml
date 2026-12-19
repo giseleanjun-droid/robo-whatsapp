@@ -19,6 +19,9 @@ on:
       teste:
         description: "sim = só o grupo de teste"
         default: "nao"
+      so_bases:
+        description: "Opcional: atende de verdade só estas bases (ex.: GO-W-D041), mesmo com ATEND_ATIVO desligado"
+        default: ""
 
 permissions:
   contents: read
@@ -36,6 +39,7 @@ jobs:
       MODO: ${{ github.event.inputs.modo || 'atender' }}
       AUTH_DIR: auth_at
       GRUPO_TESTE: ${{ (github.event.inputs.teste == 'sim' || (github.event_name == 'schedule' && vars.ATEND_ATIVO != 'sim')) && secrets.WA_GRUPO_TESTE || '' }}
+      ATEND_SO_BASES: ${{ github.event.inputs.so_bases || '' }}
       TESTE_BASE: ${{ vars.ATEND_TESTE_BASE || 'GO-W-D041' }}
       DRIVE_TOKEN: /tmp/segredos/sa.json
       MANAGE_SESSAO: /tmp/segredos/MANAGE.json

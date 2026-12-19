@@ -422,7 +422,9 @@ async function mapaJids() {
     return mapa;
   }
   st.jids ??= {};
+  const so = new Set(String(process.env.ATEND_SO_BASES || "").toUpperCase().split(/[\s,;]+/).filter(Boolean));
   for (const [base, g] of Object.entries(grupos)) {
+    if (so.size && !so.has(base)) continue;
     let jid = (g.grupo && porNome.get(norm(g.grupo))) || (todos[st.jids[base]] ? st.jids[base] : undefined);
     if (!jid) jid = await porLink(g.link);
     if (jid) { mapa.set(jid, base); st.jids[base] = jid; }
