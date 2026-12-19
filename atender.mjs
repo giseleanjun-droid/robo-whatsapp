@@ -14,6 +14,7 @@
 //        ok 7 GO-W-D050  -> vira para essa base
 //        nao 7           -> recusa (avisa o grupo)
 //
+// Aprovações e avisos vão para o grupo "Robô Suporte Bases GO" (criado por ela em 19/12); só vale o que sai do número dela.
 // Nada muda no Express sem o "ok" dela, exceto o código de devolução (aprovado por ela em 19/12).
 // Log PÚBLICO (repositório público): só contagens e códigos de base. Nada de nomes, AJs ou textos.
 import fs from "node:fs";
@@ -29,6 +30,7 @@ const ESTADO = process.env.ATEND_ESTADO || "atend_estado.json";
 const PLACA = process.env.ATEND_PLACA || "TMI3B48";
 const UF = process.env.ATEND_UF || "GO";
 const TESTE = (process.env.GRUPO_TESTE || "").trim();           // link/nome do grupo de teste: só ele é atendido
+const GRUPO_ADMIN = (process.env.ATEND_GRUPO_ADMIN || "Robô Suporte Bases GO").trim();   // canal Gisele <-> robô (aprovações e avisos)
 const TESTE_BASE = (process.env.TESTE_BASE || "GO-W-D041").trim().toUpperCase();
 const JANELA_H = 8;                 // mensagens mais velhas que isso são ignoradas
 const MAX_AJ = 30;                  // por pedido
@@ -220,7 +222,8 @@ async function enviar(jid, conteudo, quoted) {
   await sock.sendPresenceUpdate("paused", jid).catch(() => {});
   return r;
 }
-const paraMim = (texto) => enviar(st.eu, { text: texto });
+let jidAdmin = null;   // grupo "Robô Suporte Bases GO"; se não achar, vai para o "Mensagem para você"
+const paraMim = (texto) => enviar(jidAdmin || st.eu, { text: texto });
 const citar = (key, texto) => (key ? { key, message: { conversation: String(texto || "").slice(0, 200) } } : undefined);
 
 // ---------------------------------------------------------------- ações
@@ -370,6 +373,8 @@ async function mapaJids() {
     try { return (await sock.groupGetInviteInfo(cod))?.id; } catch { return undefined; }
   };
   const mapa = new Map();
+  jidAdmin = porNome.get(norm(GRUPO_ADMIN)) || null;
+  log(`canal de aprovação: ${jidAdmin ? "grupo do robô" : "Mensagem para você"}`);
   if (TESTE) {
     const jid = (await porLink(TESTE)) || porNome.get(norm(TESTE));
     if (jid) mapa.set(jid, TESTE_BASE);
@@ -413,7 +418,7 @@ async function main() {
       const jid = m.key.remoteJid, texto = textoDe(m);
       if (!texto) continue;
       try {
-        if (m.key.fromMe && eu.has(jidNormalizedUser(jid))) { if (!erroSessao) await comandoMeu(texto); }
+        if (m.key.fromMe && (eu.has(jidNormalizedUser(jid)) || (jidAdmin && jid === jidAdmin))) { if (!erroSessao) await comandoMeu(texto); }
         else if ((!m.key.fromMe || TESTE) && mapa.has(jid)) { if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; } await pedidoDaBase(mapa.get(jid), jid, m, texto); }
         else continue;
         feitos++;
