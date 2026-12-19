@@ -455,7 +455,8 @@ async function mapaJids() {
     if (so.size && !so.has(base)) continue;
     let jid = (g.grupo && porNome.get(norm(g.grupo))) || (todos[st.jids[base]] ? st.jids[base] : undefined);
     if (!jid) jid = await porLink(g.link);
-    if (jid) { mapa.set(jid, base); st.jids[base] = jid; }
+    if (jid && mapa.has(jid)) log(`grupo repetido: ${base} e ${mapa.get(jid)} usam o mesmo grupo`);
+    if (jid) { mapa.set(jid, base); st.jids[base] = jid; } else log(`NÃO ACHEI o grupo da ${base}`);
   }
   log(`grupos de ${UF} atendidos: ${mapa.size} de ${Object.keys(grupos).length}`);
   return mapa;
