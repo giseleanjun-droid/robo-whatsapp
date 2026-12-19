@@ -260,7 +260,7 @@ async function mandarEtiquetas(base, jid, ajs, quoted, titulo) {
   if (!pdf) return enviar(jid, { text: `⚠️ Não encontrei a etiqueta de: ${falta.join(", ")}\nConfira o número da AJ.` }, quoted);
   if (!titulo) {   // pacote cadastrado em outra base: avisa junto (pode ter caído na base errada)
     const outras = ok.map((a) => [a, ped.get(a)?.preDeliverStationName || ""]).filter(([, b]) => b && b !== base);
-    if (outras.length) txt += `\n\n📍 Atenção: ${outras.map(([a, b]) => `${a} é da *${b}*`).join(", ")}. Se o pacote está com vocês, encaminhem para a base certa.`;
+    if (outras.length) txt += `\n\n📍 Atenção: ${outras.map(([a, b]) => `${a} é da *${b}*`).join(", ")}. Se o pacote está com vocês, *coloquem para devolução* (assim o step fica correto).`;
   }
   const hora = new Date().toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).replace(":", "h");
   await enviar(jid, { document: pdf, mimetype: "application/pdf", fileName: `etiquetas_${base}_${hora}.pdf`, caption: txt }, quoted);
@@ -285,7 +285,7 @@ async function proporVirada(base, jid, ajs, m, texto) {
     const destino = forcada && forcada !== atual ? forcada : certa;
     if (!forcada && certa && certa === atual) {
       if (atual === base) avisos.push(`• ${aj}: o CEP (${item.cidade}, ${fmtCep(item.cep)}) é da própria ${base} e o pacote já está cadastrado aqui. Não precisa de virada. Se o endereço estiver errado, a Gisele vai verificar.`);
-      else avisos.push(`• ${aj}: este pacote é da *${atual}* (${item.cidade}, ${fmtCep(item.cep)}) e já está cadastrado nela. *Não precisa de virada*: encaminhem o pacote para a ${atual}.`);
+      else avisos.push(`• ${aj}: este pacote é da *${atual}* (${item.cidade}, ${fmtCep(item.cep)}) e já está cadastrado nela. *Não precisa de virada*: o pacote não pertence à ${base}, então *coloquem para devolução* (assim o step fica correto).`);
       continue;
     }
     virar.push({ ...item, destino });
@@ -295,7 +295,9 @@ async function proporVirada(base, jid, ajs, m, texto) {
   const id = ++st.seq;
   st.pend[id] = { base, jid, key: m.key, texto: texto.slice(0, 200), itens: virar, ts: agora() };
   const linhas = virar.map((i) => `• ${i.aj} · ${i.cidade} (${fmtCep(i.cep)}) · hoje ${i.atual || "?"} → ${i.destino ? "*" + i.destino + "*" : "❓ sem base para esse CEP"}`);
-  await paraMim(`🔁 *Virada #${id}* · pedido do *${base}*\n\n${linhas.join("\n")}\n\nResponda aqui:\n*ok ${id}* = virar\n*ok ${id} GO-W-D000* = virar para outra base\n*nao ${id}* = recusar`);
+  const sug = [...new Set(virar.map((i) => i.destino).filter(Boolean))].join(", ") || "a base do CEP";
+  const rv = await paraMim(`🔁 *Virada #${id}* · pedido do *${base}*\n\n${linhas.join("\n")}\n\nResponda *em cima desta mensagem*:\n*1* = virar para ${sug}\n*2 GO-W-D000* = virar para outra base (escreva a base)`);
+  st.pend[id].msgId = rv?.key?.id || null;
   await enviar(jid, { text: `🔁 Pedido de virada recebido (${virar.length} pacote${virar.length > 1 ? "s" : ""}). Assim que for aprovado, mando as etiquetas novas aqui.` }, m);
   log(base, `virada #${id} enviada para aprovação (${virar.length}) · sem necessidade: ${avisos.length}`);
 }
@@ -364,8 +366,9 @@ async function pedidoDaBase(base, jid, m, texto) {
   }
   if (RX_DEV.test(t) && !ajs.length) return codigoDevolucao(base, jid, m);
   if (!ajs.length) { log(base, "mensagem sem pedido: ignorada"); return; }
-  if (RX_VIRA.test(t)) return proporVirada(base, jid, ajs, m, t);
-  if (!RX_ETQ.test(t)) { log(base, "AJ sem pedido de etiqueta/virada: ignorado"); return; }
+  // só as palavras "etiqueta" e "código de devolução" disparam o robô (Gisele, 19/12)
+  if (!RX_ETQ.test(t)) { log(base, "AJ sem a palavra etiqueta: ignorado"); return; }
+  if (RX_VIRA.test(t)) return proporVirada(base, jid, ajs, m, t);   // etiqueta + erro de CEP/virar: direto para a virada
   {
     if (RX_DIRETO.test(t)) return mandarEtiquetas(base, jid, ajs, m);
     const lista = ajs.length > 3 ? `${ajs.slice(0, 3).join(", ")} e mais ${ajs.length - 3}` : ajs.join(", ");
@@ -376,7 +379,23 @@ async function pedidoDaBase(base, jid, m, texto) {
   }
 }
 
-async function comandoMeu(texto) {
+async function comandoMeu(texto, m, jid) {
+  // novo formato: responder EM CIMA da mensagem da virada com 1 (base do CEP) ou 2 GO-W-D0xx (outra base)
+  const q = m && citado(m);
+  const doQuote = q?.stanzaId && Object.entries(st.pend).find(([, p]) => p.msgId === q.stanzaId);
+  const n = /^\s*([12])\b\s*(.*)$/.exec(texto || "");
+  if (n) {
+    let alvo = doQuote;
+    // sem citar: vale a virada mais recente, desde que não haja pergunta 1/2 de teste aberta neste grupo
+    if (!alvo && !Object.values(st.perguntas).some((x) => x.jid === jid)) alvo = Object.entries(st.pend).sort((a, b) => b[1].ts - a[1].ts)[0];
+    if (alvo) {
+      const [id] = alvo;
+      if (n[1] === "1") { await executarVirada(id, null); return true; }
+      const outra = baseCitada(n[2]);
+      if (!outra) { await paraMim(`⚠️ Para virar para outra base, responda: *2 GO-W-D000* (com a base).`); return true; }
+      await executarVirada(id, outra); return true;
+    }
+  }
   const c = /^\s*(ok|sim|nao|não|recusa(r)?)\s*#?\s*(\d+)\s*(.*)$/i.exec(texto || "");
   if (!c) return false;
   const id = c[3], p = st.pend[id];
@@ -446,7 +465,7 @@ async function main() {
       try {
         if (m.key.fromMe && (eu.has(jidNormalizedUser(jid)) || (jidAdmin && jid === jidAdmin))) {
           if (erroSessao) continue;
-          const foi = await comandoMeu(texto);
+          const foi = await comandoMeu(texto, m, jid);
           // modo teste: no grupo do robô, o que não é ok/nao vale como pedido de base (TESTE_BASE)
           if (!foi && TESTE && jid === jidAdmin) { log("msg no grupo do robô -> pedido de teste"); await pedidoDaBase(TESTE_BASE, jid, m, texto); }
           else log(foi ? "msg no canal: comando de virada" : "msg no canal: não é comando");
