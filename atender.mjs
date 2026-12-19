@@ -143,7 +143,7 @@ async function pdfEtiquetas(ajs) {   // junta as etiquetas num PDF só
 }
 
 // ---------------------------------------------------------------- leitura da mensagem
-const RX_AJ = /\bAJ\d{12,16}\b/gi;
+const RX_AJ = /\bAJ(?:GP)?\s?\d{12,18}\b/gi;   // AJ normal e AJGP (grande porte)
 const RX_DEV = /c[oó]d(igo|\.)?\s*(de\s*)?devolu|c[oó]d(igo)?\s*dev\b|codigo\s*de\s*retorno|c[oó]digo\s*para\s*devolver/i;
 const RX_VIRA = /\bvira(r|da|gem)?\b|\bvirem\b|transferi|outra base|erro de (cep|malha)|\bmalha\b|cep errado|cep incorreto|(mudar|trocar|alterar)\s+(de\s+|a\s+|o\s+)?(base|ponto)/i;
 const RX_ETQ = /etiqueta|reimpress|reimprim/i;
@@ -322,7 +322,7 @@ async function executarVirada(id, outra) {
 }
 
 async function pedidoDaBase(base, jid, m, texto) {
-  const ajs = [...new Set((texto.match(RX_AJ) || []).map((a) => a.toUpperCase()))].slice(0, MAX_AJ);
+  const ajs = [...new Set((texto.match(RX_AJ) || []).map((a) => a.toUpperCase().replace(/\s/g, "")))].slice(0, MAX_AJ);
   const q = citado(m);
   const t = texto.trim();
   // resposta 1 / 2 à pergunta do robô
