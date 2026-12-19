@@ -215,6 +215,14 @@ async function abrir() {
 }
 
 async function enviar(jid, conteudo, quoted) {
+  // responde EM CIMA da mensagem da base e marca o @ de quem pediu (pedido da Gisele em 19/12)
+  const k = quoted?.key;
+  const autor = k && jid.endsWith("@g.us") ? (k.fromMe ? (TESTE ? k.participant || st.eu : null) : k.participant) : null;
+  if (autor) {
+    const tag = "@" + String(autor).split("@")[0].split(":")[0];
+    if (typeof conteudo.text === "string") conteudo = { ...conteudo, text: `${tag} ${conteudo.text}`, mentions: [autor] };
+    else if (typeof conteudo.caption === "string") conteudo = { ...conteudo, caption: `${tag} ${conteudo.caption}`, mentions: [autor] };
+  }
   await sock.sendPresenceUpdate("composing", jid).catch(() => {});
   await espera(1200 + Math.random() * 1500);
   const r = await sock.sendMessage(jid, conteudo, quoted ? { quoted } : undefined);
