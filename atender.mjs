@@ -1,0 +1,443 @@
+// atender.mjs - ATENDIMENTO dos grupos das bases de GO (pedido da Gisele em 19/12).
+//
+// Roda a cada ~10 min (atendimento.yml), com um SEGUNDO aparelho conectado no WhatsApp da Gisele
+// (sessão própria em auth_at/, não briga com o robô de envio). Ao conectar, o WhatsApp entrega as
+// mensagens que chegaram desde a última rodada; o robô lê só os grupos de GO e responde:
+//
+//  • "código de devolução"            -> gera no Express (placa TMI3B48 -> a base que pediu) e responde.
+//                                        Se já existe um código da base sem uso e válido, manda o mesmo.
+//  • AJ + "etiqueta"                  -> pergunta: 1 = nova etiqueta (mesma base) · 2 = virar para outra base.
+//    (se a mensagem já diz rasgada / apagada / ilegível / baixa, manda a etiqueta direto)
+//  • AJ + "virar / erro de CEP / malha" (ou resposta 2) -> monta a virada (base certa pela faixa de CEP da
+//    Gestão de pontos) e manda para a Gisele aprovar NO PRIVADO DELA ("Mensagem para você"):
+//        ok 7            -> vira e manda as etiquetas novas no grupo da base
+//        ok 7 GO-W-D050  -> vira para essa base
+//        nao 7           -> recusa (avisa o grupo)
+//
+// Nada muda no Express sem o "ok" dela, exceto o código de devolução (aprovado por ela em 19/12).
+// Log PÚBLICO (repositório público): só contagens e códigos de base. Nada de nomes, AJs ou textos.
+import fs from "node:fs";
+import pino from "pino";
+import * as B from "@whiskeysockets/baileys";
+import { PDFDocument } from "pdf-lib";
+
+const makeWASocket = B.makeWASocket || B.default?.default || B.default;
+const { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, Browsers, jidNormalizedUser } = B;
+
+const AUTH = process.env.AUTH_DIR || "auth_at";
+const ESTADO = process.env.ATEND_ESTADO || "atend_estado.json";
+const PLACA = process.env.ATEND_PLACA || "TMI3B48";
+const UF = process.env.ATEND_UF || "GO";
+const TESTE = (process.env.GRUPO_TESTE || "").trim();           // link/nome do grupo de teste: só ele é atendido
+const TESTE_BASE = (process.env.TESTE_BASE || "GO-W-D041").trim().toUpperCase();
+const JANELA_H = 8;                 // mensagens mais velhas que isso são ignoradas
+const MAX_AJ = 30;                  // por pedido
+const EXPRESS = "https://newmanage.anjunexpress.com";
+const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+const norm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toUpperCase();
+const log = (...a) => console.log(new Date().toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" }), ...a);
+const agora = () => Date.now();
+const dataBR = (d) => new Date(d).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+// ---------------------------------------------------------------- estado (fica no cache do GitHub, criptografado)
+function lerEstado() {
+  try { return JSON.parse(fs.readFileSync(ESTADO, "utf-8")); } catch { return {}; }
+}
+const st = Object.assign({ vistos: [], seq: 0, pend: {}, perguntas: {}, fila: [], faixas: null, faixasEm: 0, avisoSessao: 0 }, lerEstado());
+function gravarEstado() {
+  st.vistos = st.vistos.slice(-3000);
+  for (const [k, p] of Object.entries(st.pend)) if (agora() - p.ts > 3 * 86400e3) delete st.pend[k];
+  for (const [k, p] of Object.entries(st.perguntas)) if (agora() - p.ts > 12 * 3600e3) delete st.perguntas[k];
+  st.fila = st.fila.filter((f) => agora() - f.ts < 6 * 3600e3);
+  fs.writeFileSync(ESTADO, JSON.stringify(st));
+}
+
+// ---------------------------------------------------------------- Express (sessão do login de 12h da Gisele)
+class SessaoExpirada extends Error {}
+function lerToken() {
+  const arq = process.env.MANAGE_SESSAO || "/tmp/segredos/MANAGE.json";
+  const e = JSON.parse(fs.readFileSync(arq, "utf-8"));
+  for (const o of e.origins || []) for (const i of o.localStorage || []) if (i.name === "vue_admin_template_token-management" && i.value) return i.value;
+  throw new SessaoExpirada("token do Express não encontrado");
+}
+let TOKEN;
+async function ex(caminho, corpo, tentativas = 2) {
+  TOKEN ??= lerToken();
+  for (let t = 1; ; t++) {
+    const r = await fetch(EXPRESS + caminho, {
+      method: "POST", body: JSON.stringify(corpo ?? {}),
+      headers: { token: TOKEN, "content-type": "application/json", accept: "application/json, text/plain, */*", "accept-language": "pu",
+                 origin: "https://manage.anjunexpress.com", referer: "https://manage.anjunexpress.com/" },
+    });
+    if (r.status === 401 || r.status === 403) throw new SessaoExpirada("HTTP " + r.status);
+    if (r.status >= 500) { if (t < tentativas) { await espera(5000); continue; } throw new Error(`Express HTTP ${r.status}`); }
+    const j = await r.json();
+    if (j.code === 401 || j.code === 403 || (String(j.msg || "").toLowerCase().includes("token") && j.code !== 200)) throw new SessaoExpirada(String(j.msg));
+    if (j.code !== 200) throw new Error(`Express: ${j.msg}`);
+    return j.data;
+  }
+}
+
+async function pedidos(ajs) {
+  const d = await ex("/admin/orderWaybill/page", { pageSize: 100, pageNumber: 1, params: { waybillStatus: [], waybillNumbers: ajs, numList: ajs, dataType: 1 } });
+  const m = new Map();
+  for (const r of d?.records || []) m.set(String(r.waybillNumber).toUpperCase(), r);
+  return m;
+}
+
+let arvore;
+async function bases() {   // nome -> {site, canal} (árvore da tela "Alterar ponto de entrega")
+  if (arvore) return arvore;
+  arvore = new Map();
+  for (const ch of (await ex("/admin/orderWaybillPush/getProviderSiteTree", {})) || []) {
+    for (const s of ch.siteList || []) {
+      const atual = arvore.get(s.name);
+      if (!atual || (ch.providerChannelCode === "ANJUN" && atual.canal.providerChannelCode !== "ANJUN")) arvore.set(s.name, { site: s, canal: ch });
+    }
+  }
+  return arvore;
+}
+
+async function faixas() {   // faixas de CEP de entrega das bases de GO (Gestão de pontos), guardadas por 3 dias
+  if (st.faixas && agora() - st.faixasEm < 3 * 86400e3) return st.faixas;
+  const lista = [];
+  for (const [nome, { site }] of await bases()) {
+    if (!nome.startsWith(UF + "-W-")) continue;
+    for (let pg = 1; pg < 10; pg++) {
+      const d = await ex("/admin/site/zipcode/page", { pageNumber: pg, pageSize: 500, params: { siteId: site.id } });
+      for (const r of d?.records || []) {
+        if (r.businessType !== 3) continue;
+        const [a, b] = String(r.zipCodeRange || "").replace(/\s/g, "").split("~");
+        if (/^\d+$/.test(a || "")) lista.push([a.padStart(8, "0"), (b && /^\d+$/.test(b) ? b : a).padStart(8, "0"), nome, r.zipCodeCity || ""]);
+      }
+      if (pg * 500 >= (d?.total || 0)) break;
+    }
+  }
+  if (lista.length) { st.faixas = lista; st.faixasEm = agora(); }
+  log(`faixas de CEP de ${UF}: ${lista.length}`);
+  return st.faixas || [];
+}
+async function baseDoCep(cep) {
+  const c = String(cep || "").replace(/\D/g, "").padStart(8, "0");
+  const f = (await faixas()).find(([a, b]) => c >= a && c <= b);
+  return f ? { base: f[2], cidade: f[3] } : null;
+}
+
+async function pdfEtiquetas(ajs) {   // junta as etiquetas num PDF só
+  const ped = await pedidos(ajs);
+  const doc = await PDFDocument.create();
+  const ok = [], falta = [];
+  for (const aj of ajs) {
+    const r = ped.get(aj);
+    const url = r && (r.labelUrl || r.serviceLableUrl);
+    if (!url) { falta.push(aj); continue; }
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(String(resp.status));
+      const src = await PDFDocument.load(new Uint8Array(await resp.arrayBuffer()), { ignoreEncryption: true });
+      for (const p of await doc.copyPages(src, src.getPageIndices())) doc.addPage(p);
+      ok.push(aj);
+    } catch { falta.push(aj); }
+  }
+  return { pdf: ok.length ? Buffer.from(await doc.save()) : null, ok, falta, ped };
+}
+
+// ---------------------------------------------------------------- leitura da mensagem
+const RX_AJ = /\bAJ\d{12,16}\b/gi;
+const RX_DEV = /c[oó]d(igo|\.)?\s*(de\s*)?devolu|c[oó]d(igo)?\s*dev\b|codigo\s*de\s*retorno|c[oó]digo\s*para\s*devolver/i;
+const RX_VIRA = /\bvira(r|da|gem)?\b|\bvirem\b|transferi|outra base|erro de (cep|malha)|\bmalha\b|cep errado|cep incorreto|(mudar|trocar|alterar)\s+(de\s+|a\s+|o\s+)?(base|ponto)/i;
+const RX_ETQ = /etiqueta|reimpress|reimprim/i;
+const RX_DIRETO = /rasgad|ileg[ií]vel|apagad|danificad|molhad|borrad|sem etiqueta|n[aã]o (d[aá]|consigo|da pra|dá pra) (pra |para )?(ler|bipar|ver)|\bbaixa\b/i;
+const RX_BASE = /\b([A-Z]{2})\s*-?\s*W\s*-?\s*(D|MD|FQ|A)\s*-?\s*0*(\d{1,3})\b/i;
+
+function textoDe(m) {
+  const g = m.message || {};
+  const x = g.ephemeralMessage?.message || g.viewOnceMessage?.message || g;
+  return x.conversation || x.extendedTextMessage?.text || x.imageMessage?.caption || x.documentMessage?.caption || "";
+}
+function citado(m) {
+  const g = m.message || {};
+  const x = g.ephemeralMessage?.message || g;
+  return x.extendedTextMessage?.contextInfo || null;
+}
+function baseCitada(t) {
+  const m = RX_BASE.exec(t || "");
+  if (!m) return null;
+  const tipo = m[2].toUpperCase(), n = m[3].padStart(3, "0");
+  return `${m[1].toUpperCase()}-W-${tipo}${n}`;
+}
+
+// ---------------------------------------------------------------- WhatsApp
+async function conectar() {
+  const { state, saveCreds } = await useMultiFileAuthState(AUTH);
+  let version;
+  try { if (fetchLatestWaWebVersion) ({ version } = await fetchLatestWaWebVersion()); } catch { version = undefined; }
+  if (!version) { try { ({ version } = await fetchLatestBaileysVersion()); } catch { /* padrão */ } }
+  const sock = makeWASocket({
+    version, auth: state, logger: pino({ level: "silent" }), browser: Browsers.ubuntu("Chrome"),
+    markOnlineOnConnect: false, syncFullHistory: false, printQRInTerminal: false, shouldSyncHistoryMessage: () => false,
+  });
+  sock.ev.on("creds.update", saveCreds);
+  return sock;
+}
+
+let sock, eu = new Set();
+const vistos = new Set(st.vistos);   // ids já tratados (inclui o que o próprio robô mandou)
+const recebidas = [];
+let pendentesOk = false, ultimaChegada = 0;
+
+async function abrir() {
+  for (let t = 1; t <= 3; t++) {
+    sock = await conectar();
+    sock.ev.on("messages.upsert", ({ messages }) => { for (const m of messages || []) { recebidas.push(m); ultimaChegada = agora(); } });
+    const r = await new Promise((resolve) => {
+      const to = setTimeout(() => resolve({ ok: false, motivo: "tempo esgotado" }), 90000);
+      sock.ev.on("connection.update", (u) => {
+        if (u.receivedPendingNotifications) pendentesOk = true;
+        if (u.qr) { clearTimeout(to); resolve({ ok: false, fatal: true, motivo: "sessão do atendimento não existe ou caiu (rode o modo parear)" }); }
+        if (u.connection === "open") { clearTimeout(to); resolve({ ok: true }); }
+        if (u.connection === "close") {
+          clearTimeout(to);
+          const cod = u.lastDisconnect?.error?.output?.statusCode;
+          resolve({ ok: false, fatal: cod === DisconnectReason.loggedOut, motivo: "conexão fechada (" + cod + ")" });
+        }
+      });
+    });
+    if (r.ok) return;
+    if (r.fatal) throw new Error(r.motivo);
+    log("reconectando:", r.motivo);
+    sock.end?.(undefined);
+    await espera(3000);
+  }
+  throw new Error("não conectou");
+}
+
+async function enviar(jid, conteudo, quoted) {
+  await sock.sendPresenceUpdate("composing", jid).catch(() => {});
+  await espera(1200 + Math.random() * 1500);
+  const r = await sock.sendMessage(jid, conteudo, quoted ? { quoted } : undefined);
+  if (r?.key?.id) { vistos.add(r.key.id); st.vistos.push(r.key.id); }
+  await sock.sendPresenceUpdate("paused", jid).catch(() => {});
+  return r;
+}
+const paraMim = (texto) => enviar(st.eu, { text: texto });
+const citar = (key, texto) => (key ? { key, message: { conversation: String(texto || "").slice(0, 200) } } : undefined);
+
+// ---------------------------------------------------------------- ações
+async function codigoDevolucao(base, jid, m) {
+  const site = (await bases()).get(base)?.site;
+  if (!site) return enviar(jid, { text: `⚠️ Não achei a base ${base} no Express para gerar o código. A Gisele vai verificar.` }, m);
+  const valido = (r) => r.nextSiteIdName === base && Number(r.usedFlag) === 0 && new Date(String(r.abortTime).replace(" ", "T")).getTime() > agora() + 2 * 3600e3;
+  const consulta = async () => (await ex("/admin/returnCode/pageQuery", { pageNumber: 1, pageSize: 50, params: { vehicleNumber: PLACA } }))?.records || [];
+  let cod = (await consulta()).find(valido);
+  let novo = false;
+  if (!cod) {
+    await ex("/admin/returnCode/generateReturnCode", { nextSiteId: site.id, vehicleNumber: PLACA });
+    novo = true;
+    await espera(1500);
+    cod = (await consulta()).filter((r) => r.nextSiteIdName === base).sort((a, b) => b.id - a.id)[0];
+  }
+  if (!cod) return enviar(jid, { text: "⚠️ Não consegui gerar o código de devolução agora. A Gisele vai verificar." }, m);
+  log(base, novo ? "código de devolução gerado" : "código de devolução reaproveitado");
+  return enviar(jid, { text: `🔑 *Código de devolução · ${base}*\n\n*${cod.returnCode}*\n\nPlaca ${PLACA} · válido até ${dataBR(String(cod.abortTime).replace(" ", "T"))}` }, m);
+}
+
+async function mandarEtiquetas(base, jid, ajs, quoted, titulo) {
+  const { pdf, ok, falta } = await pdfEtiquetas(ajs);
+  let txt = titulo || `🏷️ *Etiqueta${ok.length > 1 ? "s" : ""} nova${ok.length > 1 ? "s" : ""}* · ${ok.length} pacote${ok.length > 1 ? "s" : ""}`;
+  if (falta.length) txt += `\n\n⚠️ Não encontrei a etiqueta de: ${falta.join(", ")}`;
+  if (!pdf) return enviar(jid, { text: `⚠️ Não encontrei a etiqueta de: ${falta.join(", ")}\nConfira o número da AJ.` }, quoted);
+  const hora = new Date().toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).replace(":", "h");
+  await enviar(jid, { document: pdf, mimetype: "application/pdf", fileName: `etiquetas_${base}_${hora}.pdf`, caption: txt }, quoted);
+  log(base, `etiquetas enviadas: ${ok.length} (sem etiqueta: ${falta.length})`);
+}
+
+async function proporVirada(base, jid, ajs, m, texto) {
+  const ped = await pedidos(ajs);
+  const forcada = baseCitada(texto);
+  const itens = [];
+  for (const aj of ajs) {
+    const r = ped.get(aj);
+    if (!r) { itens.push({ aj, erro: "não encontrado" }); continue; }
+    const certa = await baseDoCep(r.receiveZipcode);
+    itens.push({ aj, cidade: r.receiveCity || "", cep: String(r.receiveZipcode || ""), atual: r.preDeliverStationName || "",
+                 destino: forcada && forcada !== base ? forcada : (certa?.base || "") });
+  }
+  const id = ++st.seq;
+  st.pend[id] = { base, jid, key: m.key, texto: texto.slice(0, 200), itens, ts: agora() };
+  const fmtCep = (c) => String(c).padStart(8, "0").replace(/(\d{5})(\d{3})/, "$1-$2");
+  const linhas = itens.map((i) => i.erro ? `• ${i.aj} · ❓ não encontrado no Express`
+    : `• ${i.aj} · ${i.cidade} (${fmtCep(i.cep)}) · hoje ${i.atual || "?"} → ${i.destino ? "*" + i.destino + "*" : "❓ sem base para esse CEP"}${i.destino && i.destino === i.atual ? " (já está nessa base: talvez seja só etiqueta)" : ""}`);
+  await paraMim(`🔁 *Virada #${id}* · pedido do *${base}*\n\n${linhas.join("\n")}\n\nResponda aqui:\n*ok ${id}* = virar\n*ok ${id} GO-W-D000* = virar para outra base\n*nao ${id}* = recusar`);
+  await enviar(jid, { text: `🔁 Pedido de virada recebido (${ajs.length} pacote${ajs.length > 1 ? "s" : ""}). Assim que for aprovado, mando as etiquetas novas aqui.` }, m);
+  log(base, `virada #${id} enviada para aprovação (${ajs.length})`);
+}
+
+async function executarVirada(id, outra) {
+  const p = st.pend[id];
+  if (!p) return paraMim(`⚠️ Virada #${id} não encontrada (ou já resolvida).`);
+  const arv = await bases();
+  const grupos = new Map();
+  for (const i of p.itens) {
+    if (i.erro) continue;
+    const dest = outra || i.destino;
+    if (!dest) continue;
+    if (!grupos.has(dest)) grupos.set(dest, []);
+    grupos.get(dest).push(i.aj);
+  }
+  if (!grupos.size) return paraMim(`⚠️ Virada #${id}: nenhum pacote com base de destino. Responda *ok ${id} GO-W-D000* com a base.`);
+  const antes = await pedidos(p.itens.map((i) => i.aj));
+  const feitos = [], falhas = [];
+  for (const [dest, ajs] of grupos) {
+    const no = arv.get(dest);
+    if (!no) { falhas.push(...ajs.map((a) => `${a} (base ${dest} não existe no Express)`)); continue; }
+    const { site, canal } = no;
+    const d = await ex("/admin/logistics/order/client/allocationDeliverSite", {
+      waybillNumbers: ajs, providerChannelCode: canal.providerChannelCode, providerChannelName: canal.providerChannelName,
+      providerChannelId: canal.id, siteId: site.id, siteName: site.name, siteCode: site.code,
+      providerId: site.providerId, providerName: site.providerName,
+    });
+    const erros = new Set((d?.failList || []).map((f) => String(f.waybillNumber || f.number || f).toUpperCase()));
+    for (const a of ajs) {
+      if (!erros.has(a)) { feitos.push(a); continue; }
+      const f = (d.failList || []).find((x) => String(x.waybillNumber || x.number || x).toUpperCase() === a);
+      falhas.push(`${a} (${f?.failReason || f?.reason || f?.msg || "recusado"})`);
+    }
+  }
+  if (feitos.length) {
+    await espera(4000);
+    const depois = await pedidos(feitos);
+    const iguais = feitos.filter((a) => (depois.get(a)?.labelUrl || "") === (antes.get(a)?.labelUrl || ""));
+    if (iguais.length) {   // etiqueta não mudou sozinha: pede para refazer
+      try { await ex("/admin/logistics/order/rebuild/label", { waybillNumbers: iguais }); await espera(5000); } catch (e) { log("refazer etiqueta:", e.message); }
+    }
+    const destinos = [...new Set(feitos.map((a) => outra || p.itens.find((i) => i.aj === a)?.destino || ""))];
+    await mandarEtiquetas(p.base, p.jid, feitos, citar(p.key, p.texto),
+      `✅ *Virada feita* · ${feitos.length} pacote${feitos.length > 1 ? "s" : ""} → ${destinos.join(", ")}\n🏷️ Etiqueta${feitos.length > 1 ? "s" : ""} nova${feitos.length > 1 ? "s" : ""} em anexo.`);
+  }
+  if (falhas.length) await enviar(p.jid, { text: `⚠️ Não consegui virar: ${falhas.join(", ")}` }, citar(p.key, p.texto));
+  await paraMim(`✅ Virada #${id}: ${feitos.length} virado(s)${falhas.length ? ` · ${falhas.length} com erro:\n${falhas.join("\n")}` : ""}`);
+  log(p.base, `virada #${id}: ${feitos.length} ok, ${falhas.length} erro`);
+  delete st.pend[id];
+}
+
+async function pedidoDaBase(base, jid, m, texto) {
+  const ajs = [...new Set((texto.match(RX_AJ) || []).map((a) => a.toUpperCase()))].slice(0, MAX_AJ);
+  const q = citado(m);
+  const t = texto.trim();
+  // resposta 1 / 2 à pergunta do robô
+  const resp = /^\s*(1|2)\b/.exec(t);
+  if (resp && !ajs.length) {
+    const p = (q?.stanzaId && st.perguntas[q.stanzaId]) || Object.values(st.perguntas).filter((x) => x.jid === jid).sort((a, b) => b.ts - a.ts)[0];
+    if (!p) return;
+    delete st.perguntas[p.id];
+    const orig = citar(p.key, p.texto);
+    if (resp[1] === "1") return mandarEtiquetas(base, jid, p.ajs, orig);
+    return proporVirada(base, jid, p.ajs, { key: p.key }, p.texto + " " + t);
+  }
+  if (RX_DEV.test(t) && !ajs.length) return codigoDevolucao(base, jid, m);
+  if (!ajs.length) return;
+  if (RX_VIRA.test(t)) return proporVirada(base, jid, ajs, m, t);
+  if (RX_ETQ.test(t)) {
+    if (RX_DIRETO.test(t)) return mandarEtiquetas(base, jid, ajs, m);
+    const lista = ajs.length > 3 ? `${ajs.slice(0, 3).join(", ")} e mais ${ajs.length - 3}` : ajs.join(", ");
+    const r = await enviar(jid, { text: `🏷️ Sobre ${lista}: o que vocês precisam?\n\n*1* = nova etiqueta (o pacote continua na base)\n*2* = virar o pacote para outra base\n\nResponda com 1 ou 2 (de preferência respondendo esta mensagem).` }, m);
+    const id = r?.key?.id || String(agora());
+    st.perguntas[id] = { id, jid, base, ajs, key: m.key, texto: t.slice(0, 200), ts: agora() };
+    log(base, `pergunta 1/2 enviada (${ajs.length})`);
+  }
+}
+
+async function comandoMeu(texto) {
+  const c = /^\s*(ok|sim|nao|não|recusa(r)?)\s*#?\s*(\d+)\s*(.*)$/i.exec(texto || "");
+  if (!c) return;
+  const id = c[3], p = st.pend[id];
+  if (/^(ok|sim)$/i.test(c[1])) return executarVirada(id, baseCitada(c[4]) || null);
+  if (!p) return paraMim(`⚠️ Virada #${id} não encontrada (ou já resolvida).`);
+  await enviar(p.jid, { text: "❌ Pedido de virada não aprovado. Qualquer dúvida, fale com a Gisele." }, citar(p.key, p.texto));
+  delete st.pend[id];
+  await paraMim(`👍 Virada #${id} recusada (grupo avisado).`);
+}
+
+// ---------------------------------------------------------------- principal
+async function mapaJids() {
+  const grupos = JSON.parse(fs.readFileSync("atend_grupos.json", "utf-8"));
+  const todos = await sock.groupFetchAllParticipating();
+  const porNome = new Map(Object.entries(todos).map(([jid, g]) => [norm(g.subject), jid]));
+  const porLink = async (link) => {
+    const cod = String(link || "").trim().split("?")[0].split("/").pop();
+    if (!cod || cod.length < 10) return undefined;
+    try { return (await sock.groupGetInviteInfo(cod))?.id; } catch { return undefined; }
+  };
+  const mapa = new Map();
+  if (TESTE) {
+    const jid = (await porLink(TESTE)) || porNome.get(norm(TESTE));
+    if (jid) mapa.set(jid, TESTE_BASE);
+    log(`MODO TESTE: só o grupo de teste (como ${TESTE_BASE})${jid ? "" : " · NÃO ACHEI o grupo de teste"}`);
+    return mapa;
+  }
+  st.jids ??= {};
+  for (const [base, g] of Object.entries(grupos)) {
+    let jid = (g.grupo && porNome.get(norm(g.grupo))) || (todos[st.jids[base]] ? st.jids[base] : undefined);
+    if (!jid) jid = await porLink(g.link);
+    if (jid) { mapa.set(jid, base); st.jids[base] = jid; }
+  }
+  log(`grupos de ${UF} atendidos: ${mapa.size} de ${Object.keys(grupos).length}`);
+  return mapa;
+}
+
+async function main() {
+  await abrir();
+  const id = sock.user || {};
+  st.eu = jidNormalizedUser(id.id);
+  eu = new Set([st.eu, id.lid && jidNormalizedUser(id.lid)].filter(Boolean));
+  log("conectado (atendimento)");
+  const mapa = await mapaJids();
+
+  // espera o WhatsApp entregar o que chegou enquanto o robô estava desligado
+  const fimEspera = agora() + 100000;
+  while (agora() < fimEspera && !(pendentesOk && agora() - ultimaChegada > 15000)) await espera(2000);
+  await espera(3000);
+
+  const limite = agora() - JANELA_H * 3600e3;
+  let feitos = 0, erroSessao = null;
+  // os da fila (sessão do Express tinha caído) vão primeiro
+  const fila = st.fila.splice(0);
+  const lote = (msgs) => msgs.filter((m) => m?.key?.id && !vistos.has(m.key.id) && Number(m.messageTimestamp || 0) * 1000 >= limite)
+                             .sort((a, b) => Number(a.messageTimestamp) - Number(b.messageTimestamp));
+  for (let volta = 0; volta < 3; volta++) {
+    const msgs = volta === 0 ? [...fila.map((f) => f.m), ...lote(recebidas.splice(0))] : lote(recebidas.splice(0));
+    if (!msgs.length) break;
+    for (const m of msgs) {
+      vistos.add(m.key.id); st.vistos.push(m.key.id);
+      const jid = m.key.remoteJid, texto = textoDe(m);
+      if (!texto) continue;
+      try {
+        if (m.key.fromMe && eu.has(jidNormalizedUser(jid))) { if (!erroSessao) await comandoMeu(texto); }
+        else if ((!m.key.fromMe || TESTE) && mapa.has(jid)) { if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; } await pedidoDaBase(mapa.get(jid), jid, m, texto); }
+        else continue;
+        feitos++;
+      } catch (e) {
+        if (e instanceof SessaoExpirada) { erroSessao = e; st.fila.push({ m, ts: agora() }); continue; }
+        log("erro ao atender:", e.message);
+      }
+    }
+    await espera(4000);
+  }
+  if (erroSessao && agora() - st.avisoSessao > 3 * 3600e3) {
+    st.avisoSessao = agora();
+    await paraMim("⚠️ Atendimento dos grupos: a sessão do Express venceu. Faça o login (ENTRAR_SRM_E_EXPRESS) para eu responder os pedidos que estão na fila.").catch(() => {});
+  }
+  log(`FIM: ${feitos} mensagem(ns) tratada(s)${erroSessao ? " · sessão do Express vencida (fila: " + st.fila.length + ")" : ""}`);
+  gravarEstado();
+  await espera(3000);
+  sock.end?.(undefined);
+  return 0;
+}
+
+export { pedidoDaBase, baseDoCep, pdfEtiquetas, baseCitada, RX_DEV, RX_VIRA, RX_ETQ, RX_DIRETO, st };
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop())) main().then((c) => process.exit(c)).catch((e) => {
+  log("ERRO:", e.message);
+  try { gravarEstado(); } catch { /* nada */ }
+  process.exit(1);
+});

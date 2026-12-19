@@ -5,6 +5,7 @@
   "description": "Envia a mensagem diaria de cada base no grupo de WhatsApp dela (le da MATRIZ SLA + BACKLOG).",
   "dependencies": {
     "@whiskeysockets/baileys": "7.0.0-rc14",
+    "pdf-lib": "1.17.1",
     "pino": "9.6.0"
   }
 }
