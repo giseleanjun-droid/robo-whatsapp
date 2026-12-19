@@ -147,7 +147,7 @@ async function pdfEtiquetas(ajs) {   // junta as etiquetas num PDF só
 // ---------------------------------------------------------------- leitura da mensagem
 const RX_AJ = /\bAJ(?:GP)?\s?\d{12,18}\b/gi;   // AJ normal e AJGP (grande porte)
 const RX_DEV = /c[oó]d(igo|\.)?\s*(de\s*)?devolu|c[oó]d(igo)?\s*dev\b|codigo\s*de\s*retorno|c[oó]digo\s*para\s*devolver/i;
-const RX_VIRA = /\bvira(r|da|gem)?\b|\bvirem\b|transferi|outra base|erro de (cep|malha)|\bmalha\b|cep errado|cep incorreto|(mudar|trocar|alterar)\s+(de\s+|a\s+|o\s+)?(base|ponto)/i;
+const RX_VIRA = /\bvira(r|da|gem|m)?\b|\bvirem\b|transferi|outra base|base errada|\bcep\b|\bmalha\b|endere[cç]o errado|(mudar|trocar|alterar)\s+(de\s+|a\s+|o\s+)?(base|ponto)/i;
 const RX_ETQ = /etiqueta|reimpress|reimprim/i;
 const RX_DIRETO = /rasgad|ileg[ií]vel|apagad|danificad|molhad|borrad|sem etiqueta|n[aã]o (d[aá]|consigo|da pra|dá pra) (pra |para )?(ler|bipar|ver)|\bbaixa\b/i;
 const RX_BASE = /\b([A-Z]{2})\s*-?\s*W\s*-?\s*(D|MD|FQ|A)\s*-?\s*0*(\d{1,3})\b/i;
