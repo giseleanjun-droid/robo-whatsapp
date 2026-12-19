@@ -439,5 +439,5 @@ export { pedidoDaBase, baseDoCep, pdfEtiquetas, baseCitada, RX_DEV, RX_VIRA, RX_
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop())) main().then((c) => process.exit(c)).catch((e) => {
   log("ERRO:", e.message);
   try { gravarEstado(); } catch { /* nada */ }
-  process.exit(1);
+  process.exit(/parear/.test(e.message) ? 0 : 1);   // ainda não pareado: não é falha (evita alerta a cada 10 min)
 });

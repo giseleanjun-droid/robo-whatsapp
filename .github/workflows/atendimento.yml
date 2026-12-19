@@ -136,7 +136,8 @@ jobs:
           WA_CHAVE: ${{ secrets.WA_CHAVE }}
         run: |
           rm -f auth_at.tar.enc
-          if [ -f auth_at/creds.json ]; then
+          # só guarda sessão PAREADA (creds com "me"); sessão pela metade faz o WhatsApp recusar depois
+          if [ -f auth_at/creds.json ] && grep -q '"me"' auth_at/creds.json; then
             tar -cz -C auth_at . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:WA_CHAVE -out auth_at.tar.enc
           fi
 
