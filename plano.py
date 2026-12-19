@@ -65,6 +65,12 @@ def main():
     for linha in tb.get("d") or []:
         r = dict(zip(tb.get("c") or [], linha))
         num[str(r.get("base") or "").upper()] = r
+    # backlog da base (mesma tabela do BACKLOG da matriz): total, vencidos, vence hoje, na base / em rota
+    tbl = ex.get("bl") or {}
+    blb = {}
+    for linha in tbl.get("d") or []:
+        r = dict(zip(tbl.get("c") or [], linha))
+        blb[str(r.get("base") or "").upper()] = r
 
     gid = lm.achar(s, pasta, lm.NOME_GRUPOS)
     if not gid:
@@ -83,13 +89,17 @@ def main():
             continue
         grupo, link = str(r.get(cg, "") or "").strip(), str(r.get(cl, "") or "").strip()
         n = num.get(base, {})
-        so_ = pct(n.get("suc_ontem") or 0, n.get("dem_ontem") or 0)
-        sm = pct(n.get("suc_mes") or 0, n.get("dem_mes") or 0)
+        # SLA BASE (prazo da base: sucb/demb), não o SLA Anjun - pedido da Gisele em 19/12
+        so_ = pct(n.get("sucb_ontem") or 0, n.get("demb_ontem") or 0)
+        sm = pct(n.get("sucb_mes") or 0, n.get("demb_mes") or 0)
+        b = blb.get(base, {})
         t = (f"📋 *PLANO DE AÇÃO DO DIA · {base}*\n\n"
              f"Bom dia, time! Já está na hora de alinhar o plano de hoje.\n")
         if n:
-            t += (f"\n{bola(so_)} SLA ontem ({ontem}): *{fp(so_)}* · mês: *{fp(sm)}* (meta {META}%)\n"
-                  f"📦 Atrasados no backlog: *{fn(n.get('atrasado'))}* · vencem hoje: *{fn(n.get('hoje'))}*\n")
+            t += f"\n{bola(so_)} SLA Base ontem ({ontem}): *{fp(so_)}* · mês: *{fp(sm)}* (meta {META}%)\n"
+        if b:
+            t += (f"📦 Backlog da base: *{fn(b.get('total'))}* pacotes · vencidos: *{fn(b.get('vencidos'))}* · vencem hoje: *{fn(b.get('vence_hoje'))}*\n"
+                  f"   na base: {fn(b.get('estoque'))} · em rota: {fn(b.get('rota'))}\n")
         t += ("\n👉 Acessem a dash *Reunião Centro Oeste*, abram o Raio-X da base e *respondam o plano de ação de hoje* "
               "(o que vão fazer, quem é o responsável e o prazo):\n"
               f"{URL}\n\n"
