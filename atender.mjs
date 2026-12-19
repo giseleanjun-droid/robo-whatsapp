@@ -347,9 +347,10 @@ async function pedidoDaBase(base, jid, m, texto) {
     return proporVirada(base, jid, p.ajs, { key: p.key }, p.texto + " " + t);
   }
   if (RX_DEV.test(t) && !ajs.length) return codigoDevolucao(base, jid, m);
-  if (!ajs.length) return;
+  if (!ajs.length) { log(base, "mensagem sem pedido: ignorada"); return; }
   if (RX_VIRA.test(t)) return proporVirada(base, jid, ajs, m, t);
-  if (RX_ETQ.test(t)) {
+  if (!RX_ETQ.test(t)) { log(base, "AJ sem pedido de etiqueta/virada: ignorado"); return; }
+  {
     if (RX_DIRETO.test(t)) return mandarEtiquetas(base, jid, ajs, m);
     const lista = ajs.length > 3 ? `${ajs.slice(0, 3).join(", ")} e mais ${ajs.length - 3}` : ajs.join(", ");
     const r = await enviar(jid, { text: `🏷️ Sobre ${lista}: o que vocês precisam?\n\n*1* = nova etiqueta (o pacote continua na base)\n*2* = virar o pacote para outra base\n\nResponda com 1 ou 2 (de preferência respondendo esta mensagem).` }, m);
@@ -361,13 +362,14 @@ async function pedidoDaBase(base, jid, m, texto) {
 
 async function comandoMeu(texto) {
   const c = /^\s*(ok|sim|nao|não|recusa(r)?)\s*#?\s*(\d+)\s*(.*)$/i.exec(texto || "");
-  if (!c) return;
+  if (!c) return false;
   const id = c[3], p = st.pend[id];
-  if (/^(ok|sim)$/i.test(c[1])) return executarVirada(id, baseCitada(c[4]) || null);
-  if (!p) return paraMim(`⚠️ Virada #${id} não encontrada (ou já resolvida).`);
+  if (/^(ok|sim)$/i.test(c[1])) { await executarVirada(id, baseCitada(c[4]) || null); return true; }
+  if (!p) { await paraMim(`⚠️ Virada #${id} não encontrada (ou já resolvida).`); return true; }
   await enviar(p.jid, { text: "❌ Pedido de virada não aprovado. Qualquer dúvida, fale com a Gisele." }, citar(p.key, p.texto));
   delete st.pend[id];
   await paraMim(`👍 Virada #${id} recusada (grupo avisado).`);
+  return true;
 }
 
 // ---------------------------------------------------------------- principal
@@ -426,8 +428,14 @@ async function main() {
       const jid = m.key.remoteJid, texto = textoDe(m);
       if (!texto) continue;
       try {
-        if (m.key.fromMe && (eu.has(jidNormalizedUser(jid)) || (jidAdmin && jid === jidAdmin))) { if (!erroSessao) await comandoMeu(texto); }
-        else if ((!m.key.fromMe || TESTE) && mapa.has(jid)) { if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; } await pedidoDaBase(mapa.get(jid), jid, m, texto); }
+        if (m.key.fromMe && (eu.has(jidNormalizedUser(jid)) || (jidAdmin && jid === jidAdmin))) {
+          if (erroSessao) continue;
+          const foi = await comandoMeu(texto);
+          // modo teste: no grupo do robô, o que não é ok/nao vale como pedido de base (TESTE_BASE)
+          if (!foi && TESTE && jid === jidAdmin) { log("msg no grupo do robô -> pedido de teste"); await pedidoDaBase(TESTE_BASE, jid, m, texto); }
+          else log(foi ? "msg no canal: comando de virada" : "msg no canal: não é comando");
+        }
+        else if ((!m.key.fromMe || TESTE) && mapa.has(jid)) { if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; } log(`msg no grupo ${mapa.get(jid)}`); await pedidoDaBase(mapa.get(jid), jid, m, texto); }
         else continue;
         feitos++;
       } catch (e) {
