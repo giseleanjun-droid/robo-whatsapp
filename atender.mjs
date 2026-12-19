@@ -347,6 +347,17 @@ async function executarVirada(id, outra) {
 }
 
 async function pedidoDaBase(base, jid, m, texto) {
+  // resposta EM CIMA de uma mensagem com AJs (ex.: a Gisele responde "etiqueta" na lista que a base mandou):
+  // usa as AJs da mensagem citada e responde em cima dela, marcando quem pediu
+  const qc = citado(m);
+  const qtxt = qc?.quotedMessage ? (qc.quotedMessage.conversation || qc.quotedMessage.extendedTextMessage?.text || qc.quotedMessage.imageMessage?.caption || "") : "";
+  if (qtxt && RX_AJ.test(qtxt) && !(texto.match(RX_AJ) || []).length && (RX_ETQ.test(texto) || RX_DEV.test(texto))) {
+    RX_AJ.lastIndex = 0;
+    const origem = { key: { remoteJid: jid, id: qc.stanzaId, participant: qc.participant, fromMe: false }, message: { conversation: qtxt.slice(0, 200) } };
+    log(base, "pedido feito respondendo uma mensagem com AJs");
+    return pedidoDaBase(base, jid, origem, `${texto} ${qtxt}`);
+  }
+  RX_AJ.lastIndex = 0;
   const ajs = [...new Set((texto.match(RX_AJ) || []).map((a) => a.toUpperCase().replace(/\s/g, "")))].slice(0, MAX_AJ);
   const q = citado(m);
   const t = texto.trim();
@@ -467,7 +478,7 @@ async function main() {
           if (!foi && TESTE && jid === jidAdmin) { log("msg no grupo do robô -> pedido de teste"); await pedidoDaBase(TESTE_BASE, jid, m, texto); }
           else log(foi ? "msg no canal: comando de virada" : "msg no canal: não é comando");
         }
-        else if ((!m.key.fromMe || TESTE) && mapa.has(jid)) { if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; } log(`msg no grupo ${mapa.get(jid)}`); await pedidoDaBase(mapa.get(jid), jid, m, texto); }
+        else if ((!m.key.fromMe || TESTE || (citado(m)?.stanzaId && (RX_ETQ.test(texto) || RX_DEV.test(texto)))) && mapa.has(jid)) { if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; } log(`msg no grupo ${mapa.get(jid)}`); await pedidoDaBase(mapa.get(jid), jid, m, texto); }
         else continue;
         feitos++;
       } catch (e) {
