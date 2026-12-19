@@ -243,6 +243,8 @@ const paraMim = (texto) => enviar(jidAdmin || st.eu, { text: texto });
 const citar = (key, texto) => (key ? { key, message: { conversation: String(texto || "").slice(0, 200) } } : undefined);
 
 // ---------------------------------------------------------------- ações
+const dentro = (b, base) => String(base).split("/").includes(b);   // grupo pode atender mais de uma base (ex.: GO-W-D052/GO-W-FQ003)
+
 async function codigoDevolucao(base, jid, m) {
   const site = (await bases()).get(base)?.site;
   if (!site) return enviar(jid, { text: `⚠️ Não achei a base ${base} no Express para gerar o código. A Gisele vai verificar.` }, m);
@@ -267,7 +269,7 @@ async function mandarEtiquetas(base, jid, ajs, quoted, titulo) {
   if (falta.length) txt += `\n\n⚠️ Não encontrei a etiqueta de: ${falta.join(", ")}`;
   if (!pdf) return enviar(jid, { text: `⚠️ Não encontrei a etiqueta de: ${falta.join(", ")}\nConfira o número da AJ.` }, quoted);
   if (!titulo) {   // pacote cadastrado em outra base: avisa junto (pode ter caído na base errada)
-    const outras = ok.map((a) => [a, ped.get(a)?.preDeliverStationName || ""]).filter(([, b]) => b && b !== base);
+    const outras = ok.map((a) => [a, ped.get(a)?.preDeliverStationName || ""]).filter(([, b]) => b && !dentro(b, base));
     if (outras.length) txt += `\n\n📍 ${outras.map(([a, b]) => `${a} *não pertence à ${base}* (é da *${b}*)`).join("\n📍 ")}\nColoquem a etiqueta nova e *coloquem para devolução* como pacote que não pertence à base.`;
   }
   const hora = new Date().toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).replace(":", "h");
@@ -306,7 +308,7 @@ async function proporVirada(base, jid, ajs, m, texto, querVirar = false) {
   if (!virar.length) return;
   const id = ++st.seq;
   st.pend[id] = { base, jid, key: m.key, texto: texto.slice(0, 200), itens: virar, ts: agora() };
-  const linhas = virar.map((i) => `• ${i.aj} · ${i.cidade} (${fmtCep(i.cep)}) · cadastro hoje: ${i.atual || "?"} → ${i.destino ? "*" + i.destino + "*" : "❓ sem base para esse CEP"}${i.destino && i.destino !== base ? ` (não é da ${base}: vai para devolução)` : ""}${i.malha ? ` ⚠️ na Gestão de pontos esse CEP está na ${i.atual} (erro de malha?)` : ""}`);
+  const linhas = virar.map((i) => `• ${i.aj} · ${i.cidade} (${fmtCep(i.cep)}) · cadastro hoje: ${i.atual || "?"} → ${i.destino ? "*" + i.destino + "*" : "❓ sem base para esse CEP"}${i.destino && !dentro(i.destino, base) ? ` (não é da ${base}: vai para devolução)` : ""}${i.malha ? ` ⚠️ na Gestão de pontos esse CEP está na ${i.atual} (erro de malha?)` : ""}`);
   const sug = [...new Set(virar.map((i) => i.destino).filter(Boolean))].join(", ") || "a base do CEP";
   const rv = await paraMim(`🔁 *Virada #${id}* · pedido do *${base}*\n\n${linhas.join("\n")}\n\nResponda *em cima desta mensagem*:\n*1* = virar para ${sug}\n*2 GO-W-D000* = virar para outra base (escreva a base)`);
   st.pend[id].msgId = rv?.key?.id || null;
@@ -355,7 +357,7 @@ async function executarVirada(id, outra) {
     const destinos = [...new Set(feitos.map((a) => outra || p.itens.find((i) => i.aj === a)?.destino || ""))];
     await mandarEtiquetas(p.base, p.jid, feitos, citar(p.key, p.texto),
       `✅ *Cadastro corrigido* · ${feitos.length} pacote${feitos.length > 1 ? "s" : ""} → ${destinos.join(", ")}\n🏷️ Etiqueta${feitos.length > 1 ? "s" : ""} nova${feitos.length > 1 ? "s" : ""} em anexo.` +
-      (destinos.some((d) => d && d !== p.base) ? `\n\n📍 Não pertence${feitos.length > 1 ? "m" : ""} à ${p.base}: coloquem a etiqueta nova e *coloquem para devolução* como pacote que não pertence à base.` : ""));
+      (destinos.some((d) => d && !dentro(d, p.base)) ? `\n\n📍 Não pertence${feitos.length > 1 ? "m" : ""} à ${p.base}: coloquem a etiqueta nova e *coloquem para devolução* como pacote que não pertence à base.` : ""));
   }
   if (falhas.length) await enviar(p.jid, { text: `⚠️ Não consegui virar: ${falhas.join(", ")}` }, citar(p.key, p.texto));
   await paraMim(`✅ Virada #${id}: ${feitos.length} virado(s)${falhas.length ? ` · ${falhas.length} com erro:\n${falhas.join("\n")}` : ""}`);
@@ -387,7 +389,12 @@ async function pedidoDaBase(base, jid, m, texto) {
     const orig = citar(p.key, p.texto);
     return proporVirada(base, jid, p.ajs, orig, resp[1] === "2" ? p.texto + " " + t : p.texto, resp[1] === "2");
   }
-  if (RX_DEV.test(t) && !ajs.length) return codigoDevolucao(base, jid, m);
+  if (RX_DEV.test(t) && !ajs.length) {
+    // grupo com mais de uma base: código da base citada na mensagem, ou de todas
+    const lista = base.split("/"), cit = baseCitada(t);
+    for (const b of cit && lista.includes(cit) ? [cit] : lista) await codigoDevolucao(b, jid, m);
+    return;
+  }
   if (!ajs.length) { log(base, "mensagem sem pedido: ignorada"); return; }
   // só as palavras "etiqueta" e "código de devolução" disparam o robô (Gisele, 19/12)
   if (!RX_ETQ.test(t)) { log(base, "AJ sem a palavra etiqueta: ignorado"); return; }
@@ -455,8 +462,8 @@ async function mapaJids() {
     if (so.size && !so.has(base)) continue;
     let jid = (g.grupo && porNome.get(norm(g.grupo))) || (todos[st.jids[base]] ? st.jids[base] : undefined);
     if (!jid) jid = await porLink(g.link);
-    if (jid && mapa.has(jid)) log(`grupo repetido: ${base} e ${mapa.get(jid)} usam o mesmo grupo`);
-    if (jid) { mapa.set(jid, base); st.jids[base] = jid; } else log(`NÃO ACHEI o grupo da ${base}`);
+    if (jid && mapa.has(jid)) log(`grupo compartilhado: ${mapa.get(jid)} + ${base}`);
+    if (jid) { mapa.set(jid, mapa.has(jid) ? `${mapa.get(jid)}/${base}` : base); st.jids[base] = jid; } else log(`NÃO ACHEI o grupo da ${base}`);
   }
   log(`grupos de ${UF} atendidos: ${mapa.size} de ${Object.keys(grupos).length}`);
   return mapa;
