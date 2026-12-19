@@ -259,7 +259,7 @@ async function mandarEtiquetas(base, jid, ajs, quoted, titulo) {
   if (falta.length) txt += `\n\n⚠️ Não encontrei a etiqueta de: ${falta.join(", ")}`;
   if (!pdf) return enviar(jid, { text: `⚠️ Não encontrei a etiqueta de: ${falta.join(", ")}\nConfira o número da AJ.` }, quoted);
   if (!titulo) {   // pacote cadastrado em outra base: avisa junto (pode ter caído na base errada)
-    const outras = ok.map((a) => [a, ped.get(a)?.preDeliverStationName || ""]).filter(([, b]) => b && b !== base && !TESTE);
+    const outras = ok.map((a) => [a, ped.get(a)?.preDeliverStationName || ""]).filter(([, b]) => b && b !== base);
     if (outras.length) txt += `\n\n📍 Atenção: ${outras.map(([a, b]) => `${a} é da *${b}*`).join(", ")}. Se o pacote está com vocês, encaminhem para a base certa.`;
   }
   const hora = new Date().toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).replace(":", "h");
