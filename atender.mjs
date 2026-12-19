@@ -125,6 +125,14 @@ async function baseDoCep(cep) {
   return f ? { base: f[2], cidade: f[3] } : null;
 }
 
+async function basePelaCidade(cidade, menos) {   // outra base que atende a mesma cidade na Gestão de pontos
+  const n = norm(cidade);
+  if (!n) return "";
+  const cont = {};
+  for (const [, , b, c] of await faixas()) if (b !== menos && norm(c) === n) cont[b] = (cont[b] || 0) + 1;
+  return Object.entries(cont).sort((x, y) => y[1] - x[1])[0]?.[0] || "";
+}
+
 async function pdfEtiquetas(ajs) {   // junta as etiquetas num PDF só
   const ped = await pedidos(ajs);
   const doc = await PDFDocument.create();
@@ -269,7 +277,7 @@ async function mandarEtiquetas(base, jid, ajs, quoted, titulo) {
   log(base, `etiquetas enviadas: ${ok.length} (sem etiqueta: ${falta.length}) · cadastro: ${Object.entries(porBase).map(([b, n]) => `${b}=${n}`).join(", ")}`);
 }
 
-async function proporVirada(base, jid, ajs, m, texto) {
+async function proporVirada(base, jid, ajs, m, texto, querVirar = false) {
   // Pedido de ETIQUETA (Gisele, 19/12): valida cada AJ pelo CEP (Gestão de pontos) contra a base que pediu.
   //  • cadastro já na base do CEP  -> manda a etiqueta (se a base do CEP não é a que pediu: + colocar para devolução).
   //  • cadastro em outra base       -> VIRADA para a base do CEP (aprovação da Gisele) e depois a etiqueta nova.
@@ -283,7 +291,14 @@ async function proporVirada(base, jid, ajs, m, texto) {
     const certa = (await baseDoCep(r.receiveZipcode))?.base || "";
     const atual = r.preDeliverStationName || "";
     const destino = forcada && forcada !== atual ? forcada : certa;
-    if (destino && destino === atual) { prontas.push(aj); continue; }
+    if (destino && destino === atual) {
+      // a base pediu VIRAR (resposta 2) mas a Gestão de pontos põe o CEP na base atual: provável erro de malha.
+      // Não decide sozinho: manda para a aprovação da Gisele, sugerindo a base que atende a cidade.
+      if (!querVirar) { prontas.push(aj); continue; }
+      const sug = await basePelaCidade(r.receiveCity, atual);
+      virar.push({ aj, cidade: r.receiveCity || "", cep: String(r.receiveZipcode || ""), atual, destino: sug, malha: true });
+      continue;
+    }
     virar.push({ aj, cidade: r.receiveCity || "", cep: String(r.receiveZipcode || ""), atual, destino });
   }
   if (naoAchei.length) await enviar(jid, { text: `⚠️ Não encontrei no Express: ${naoAchei.join(", ")}\nConfiram o número da AJ.` }, m);
@@ -291,7 +306,7 @@ async function proporVirada(base, jid, ajs, m, texto) {
   if (!virar.length) return;
   const id = ++st.seq;
   st.pend[id] = { base, jid, key: m.key, texto: texto.slice(0, 200), itens: virar, ts: agora() };
-  const linhas = virar.map((i) => `• ${i.aj} · ${i.cidade} (${fmtCep(i.cep)}) · cadastro hoje: ${i.atual || "?"} → ${i.destino ? "*" + i.destino + "*" : "❓ sem base para esse CEP"}${i.destino && i.destino !== base ? ` (não é da ${base}: vai para devolução)` : ""}`);
+  const linhas = virar.map((i) => `• ${i.aj} · ${i.cidade} (${fmtCep(i.cep)}) · cadastro hoje: ${i.atual || "?"} → ${i.destino ? "*" + i.destino + "*" : "❓ sem base para esse CEP"}${i.destino && i.destino !== base ? ` (não é da ${base}: vai para devolução)` : ""}${i.malha ? ` ⚠️ na Gestão de pontos esse CEP está na ${i.atual} (erro de malha?)` : ""}`);
   const sug = [...new Set(virar.map((i) => i.destino).filter(Boolean))].join(", ") || "a base do CEP";
   const rv = await paraMim(`🔁 *Virada #${id}* · pedido do *${base}*\n\n${linhas.join("\n")}\n\nResponda *em cima desta mensagem*:\n*1* = virar para ${sug}\n*2 GO-W-D000* = virar para outra base (escreva a base)`);
   st.pend[id].msgId = rv?.key?.id || null;
@@ -370,13 +385,13 @@ async function pedidoDaBase(base, jid, m, texto) {
     if (!p) return;
     delete st.perguntas[p.id];
     const orig = citar(p.key, p.texto);
-    return proporVirada(base, jid, p.ajs, orig, resp[1] === "2" ? p.texto + " " + t : p.texto);
+    return proporVirada(base, jid, p.ajs, orig, resp[1] === "2" ? p.texto + " " + t : p.texto, resp[1] === "2");
   }
   if (RX_DEV.test(t) && !ajs.length) return codigoDevolucao(base, jid, m);
   if (!ajs.length) { log(base, "mensagem sem pedido: ignorada"); return; }
   // só as palavras "etiqueta" e "código de devolução" disparam o robô (Gisele, 19/12)
   if (!RX_ETQ.test(t)) { log(base, "AJ sem a palavra etiqueta: ignorado"); return; }
-  if (RX_VIRA.test(t)) return proporVirada(base, jid, ajs, m, t);   // etiqueta + erro de CEP/virar: direto para a virada
+  if (RX_VIRA.test(t)) return proporVirada(base, jid, ajs, m, t, true);   // etiqueta + erro de CEP/virar: direto para a virada
   {
     if (RX_DIRETO.test(t)) return proporVirada(base, jid, ajs, m, t);
     const lista = ajs.length > 3 ? `${ajs.slice(0, 3).join(", ")} e mais ${ajs.length - 3}` : ajs.join(", ");
