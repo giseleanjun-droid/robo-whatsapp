@@ -254,34 +254,50 @@ async function codigoDevolucao(base, jid, m) {
 }
 
 async function mandarEtiquetas(base, jid, ajs, quoted, titulo) {
-  const { pdf, ok, falta } = await pdfEtiquetas(ajs);
+  const { pdf, ok, falta, ped } = await pdfEtiquetas(ajs);
   let txt = titulo || `🏷️ *Etiqueta${ok.length > 1 ? "s" : ""} nova${ok.length > 1 ? "s" : ""}* · ${ok.length} pacote${ok.length > 1 ? "s" : ""}`;
   if (falta.length) txt += `\n\n⚠️ Não encontrei a etiqueta de: ${falta.join(", ")}`;
   if (!pdf) return enviar(jid, { text: `⚠️ Não encontrei a etiqueta de: ${falta.join(", ")}\nConfira o número da AJ.` }, quoted);
+  if (!titulo) {   // pacote cadastrado em outra base: avisa junto (pode ter caído na base errada)
+    const outras = ok.map((a) => [a, ped.get(a)?.preDeliverStationName || ""]).filter(([, b]) => b && b !== base && !TESTE);
+    if (outras.length) txt += `\n\n📍 Atenção: ${outras.map(([a, b]) => `${a} é da *${b}*`).join(", ")}. Se o pacote está com vocês, encaminhem para a base certa.`;
+  }
   const hora = new Date().toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).replace(":", "h");
   await enviar(jid, { document: pdf, mimetype: "application/pdf", fileName: `etiquetas_${base}_${hora}.pdf`, caption: txt }, quoted);
   log(base, `etiquetas enviadas: ${ok.length} (sem etiqueta: ${falta.length})`);
 }
 
 async function proporVirada(base, jid, ajs, m, texto) {
+  // Regras (Gisele, 19/12): só é VIRADA quando o cadastro (ponto de entrega) está numa base diferente da base do CEP.
+  //  • CEP de outra base e o cadastro JÁ nela  -> pacote caiu na base errada: não vira, só avisa para encaminhar.
+  //  • CEP da própria base e cadastro nela      -> não vira (CEP é da base; endereço errado é com a Gisele).
+  //  • cadastro != base do CEP (ou base citada) -> vai para a aprovação da Gisele.
   const ped = await pedidos(ajs);
   const forcada = baseCitada(texto);
-  const itens = [];
+  const fmtCep = (c) => String(c).padStart(8, "0").replace(/(\d{5})(\d{3})/, "$1-$2");
+  const virar = [], avisos = [];
   for (const aj of ajs) {
     const r = ped.get(aj);
-    if (!r) { itens.push({ aj, erro: "não encontrado" }); continue; }
-    const certa = await baseDoCep(r.receiveZipcode);
-    itens.push({ aj, cidade: r.receiveCity || "", cep: String(r.receiveZipcode || ""), atual: r.preDeliverStationName || "",
-                 destino: forcada && forcada !== base ? forcada : (certa?.base || "") });
+    if (!r) { avisos.push(`• ${aj}: não encontrei no Express (confira o número)`); continue; }
+    const certa = (await baseDoCep(r.receiveZipcode))?.base || "";
+    const atual = r.preDeliverStationName || "";
+    const item = { aj, cidade: r.receiveCity || "", cep: String(r.receiveZipcode || ""), atual };
+    const destino = forcada && forcada !== atual ? forcada : certa;
+    if (!forcada && certa && certa === atual) {
+      if (atual === base) avisos.push(`• ${aj}: o CEP (${item.cidade}, ${fmtCep(item.cep)}) é da própria ${base} e o pacote já está cadastrado aqui. Não precisa de virada. Se o endereço estiver errado, a Gisele vai verificar.`);
+      else avisos.push(`• ${aj}: este pacote é da *${atual}* (${item.cidade}, ${fmtCep(item.cep)}) e já está cadastrado nela. *Não precisa de virada*: encaminhem o pacote para a ${atual}.`);
+      continue;
+    }
+    virar.push({ ...item, destino });
   }
+  if (avisos.length) await enviar(jid, { text: `📍 *Verifiquei no sistema:*\n\n${avisos.join("\n")}` }, m);
+  if (!virar.length) { log(base, `virada sem necessidade (${ajs.length})`); return; }
   const id = ++st.seq;
-  st.pend[id] = { base, jid, key: m.key, texto: texto.slice(0, 200), itens, ts: agora() };
-  const fmtCep = (c) => String(c).padStart(8, "0").replace(/(\d{5})(\d{3})/, "$1-$2");
-  const linhas = itens.map((i) => i.erro ? `• ${i.aj} · ❓ não encontrado no Express`
-    : `• ${i.aj} · ${i.cidade} (${fmtCep(i.cep)}) · hoje ${i.atual || "?"} → ${i.destino ? "*" + i.destino + "*" : "❓ sem base para esse CEP"}${i.destino && i.destino === i.atual ? " (já está nessa base: talvez seja só etiqueta)" : ""}`);
+  st.pend[id] = { base, jid, key: m.key, texto: texto.slice(0, 200), itens: virar, ts: agora() };
+  const linhas = virar.map((i) => `• ${i.aj} · ${i.cidade} (${fmtCep(i.cep)}) · hoje ${i.atual || "?"} → ${i.destino ? "*" + i.destino + "*" : "❓ sem base para esse CEP"}`);
   await paraMim(`🔁 *Virada #${id}* · pedido do *${base}*\n\n${linhas.join("\n")}\n\nResponda aqui:\n*ok ${id}* = virar\n*ok ${id} GO-W-D000* = virar para outra base\n*nao ${id}* = recusar`);
-  await enviar(jid, { text: `🔁 Pedido de virada recebido (${ajs.length} pacote${ajs.length > 1 ? "s" : ""}). Assim que for aprovado, mando as etiquetas novas aqui.` }, m);
-  log(base, `virada #${id} enviada para aprovação (${ajs.length})`);
+  await enviar(jid, { text: `🔁 Pedido de virada recebido (${virar.length} pacote${virar.length > 1 ? "s" : ""}). Assim que for aprovado, mando as etiquetas novas aqui.` }, m);
+  log(base, `virada #${id} enviada para aprovação (${virar.length}) · sem necessidade: ${avisos.length}`);
 }
 
 async function executarVirada(id, outra) {
