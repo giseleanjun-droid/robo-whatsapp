@@ -368,8 +368,8 @@ async function pedidoDaBase(base, jid, m, texto) {
   // usa as AJs da mensagem citada e responde em cima dela, marcando quem pediu
   const qc = citado(m);
   const qtxt = qc?.quotedMessage ? (qc.quotedMessage.conversation || qc.quotedMessage.extendedTextMessage?.text || qc.quotedMessage.imageMessage?.caption || "") : "";
-  if (qtxt && RX_AJ.test(qtxt) && !(texto.match(RX_AJ) || []).length && (RX_ETQ.test(texto) || RX_DEV.test(texto))) {
-    RX_AJ.lastIndex = 0;
+  RX_AJ.lastIndex = 0;
+  if (qtxt && (qtxt.match(RX_AJ) || []).length && !(texto.match(RX_AJ) || []).length && (RX_ETQ.test(texto) || RX_DEV.test(texto))) {
     const origem = { key: { remoteJid: jid, id: qc.stanzaId, participant: qc.participant, fromMe: false }, message: { conversation: qtxt.slice(0, 200) } };
     log(base, "pedido feito respondendo uma mensagem com AJs");
     return pedidoDaBase(base, jid, origem, `${texto} ${qtxt}`);
@@ -478,7 +478,10 @@ async function main() {
   let feitos = 0, erroSessao = null;
   // os da fila (sessão do Express tinha caído) vão primeiro
   const fila = st.fila.splice(0);
-  const lote = (msgs) => msgs.filter((m) => m?.key?.id && !vistos.has(m.key.id) && Number(m.messageTimestamp || 0) * 1000 >= limite)
+  const refazer = Number(process.env.ATEND_REFAZER_MIN || 0) * 60e3;
+  const minha = (m) => m?.key?.fromMe && Number(m.messageTimestamp || 0) * 1000 >= agora() - refazer && citado(m)?.stanzaId &&
+    RX_ETQ.test(m.message?.extendedTextMessage?.text || m.message?.conversation || "");
+  const lote = (msgs) => msgs.filter((m) => m?.key?.id && (!vistos.has(m.key.id) || (refazer && minha(m))) && Number(m.messageTimestamp || 0) * 1000 >= limite)
                              .sort((a, b) => Number(a.messageTimestamp) - Number(b.messageTimestamp));
   for (let volta = 0; volta < 3; volta++) {
     const msgs = volta === 0 ? [...fila.map((f) => f.m), ...lote(recebidas.splice(0))] : lote(recebidas.splice(0));
