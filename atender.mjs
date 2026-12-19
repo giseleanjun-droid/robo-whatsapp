@@ -333,7 +333,7 @@ async function executarVirada(id, outra) {
     const no = arv.get(dest);
     if (!no) { falhas.push(...ajs.map((a) => `${a} (base ${dest} não existe no Express)`)); continue; }
     const { site, canal } = no;
-    const d = await ex("/admin/logistics/order/client/allocationDeliverSite", {
+    const d = await ex("/order/logistics/order/client/allocationDeliverSite", {
       waybillNumbers: ajs, providerChannelCode: canal.providerChannelCode, providerChannelName: canal.providerChannelName,
       providerChannelId: canal.id, siteId: site.id, siteName: site.name, siteCode: site.code,
       providerId: site.providerId, providerName: site.providerName,
@@ -350,7 +350,7 @@ async function executarVirada(id, outra) {
     const depois = await pedidos(feitos);
     const iguais = feitos.filter((a) => (depois.get(a)?.labelUrl || "") === (antes.get(a)?.labelUrl || ""));
     if (iguais.length) {   // etiqueta não mudou sozinha: pede para refazer
-      try { await ex("/admin/logistics/order/rebuild/label", { waybillNumbers: iguais }); await espera(5000); } catch (e) { log("refazer etiqueta:", e.message); }
+      try { await ex("/order/logistics/order/rebuild/label", { waybillNumbers: iguais }); await espera(5000); } catch (e) { log("refazer etiqueta:", e.message); }
     }
     const destinos = [...new Set(feitos.map((a) => outra || p.itens.find((i) => i.aj === a)?.destino || ""))];
     await mandarEtiquetas(p.base, p.jid, feitos, citar(p.key, p.texto),
@@ -474,6 +474,10 @@ async function main() {
   while (agora() < fimEspera && !(pendentesOk && agora() - ultimaChegada > 15000)) await espera(2000);
   await espera(3000);
 
+  // virada já aprovada pela Gisele no chat cuja execução falhou: refaz (input executar_virada)
+  for (const id of String(process.env.ATEND_EXECUTAR || "").split(/[\s,]+/).filter(Boolean)) {
+    try { await executarVirada(id, null); } catch (e) { log("executar virada", id, ":", e.message); await paraMim(`⚠️ Virada #${id}: erro no Express (${e.message}).`); }
+  }
   const limite = agora() - JANELA_H * 3600e3;
   let feitos = 0, erroSessao = null;
   // os da fila (sessão do Express tinha caído) vão primeiro
@@ -504,6 +508,7 @@ async function main() {
       } catch (e) {
         if (e instanceof SessaoExpirada) { erroSessao = e; st.fila.push({ m, ts: agora() }); continue; }
         log("erro ao atender:", e.message);
+        await paraMim(`⚠️ Não consegui concluir o comando "${texto.slice(0, 40)}": ${e.message}`).catch(() => {});
       }
     }
     await espera(4000);
