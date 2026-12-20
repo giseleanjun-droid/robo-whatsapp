@@ -33,7 +33,7 @@ const UF = process.env.ATEND_UF || "GO";
 const TESTE = (process.env.GRUPO_TESTE || "").trim();           // link/nome do grupo de teste: só ele é atendido
 const GRUPO_ADMIN = (process.env.ATEND_GRUPO_ADMIN || "Robô Suporte Bases GO").trim();   // canal Gisele <-> robô (aprovações e avisos)
 const TESTE_BASE = (process.env.TESTE_BASE || "GO-W-D041").trim().toUpperCase();
-const JANELA_H = 16;                 // mensagens mais velhas que isso são ignoradas
+const JANELA_H = 6;                  // mensagens mais velhas que isso são ignoradas
 const MAX_AJ = 30;                  // por pedido
 const EXPRESS = "https://newmanage.anjunexpress.com";
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -597,7 +597,8 @@ async function main() {
       gravarEstado(); ultimoGravar = agora();
       sock.ev.removeAllListeners?.("connection.update");
       sock.end?.(undefined);
-      await espera(45000);
+      // enquanto o WhatsApp ainda está despejando fila atrasada, reconecta logo; em dia, espera 40s
+      await espera(ultimaChegada && agora() - ultimaChegada < 90000 ? 5000 : 40000);
       pendentesOk = false; ultimaChegada = 0; caiu = false;
       try { await abrir(); } catch (e) { log("reconectar falhou:", e.message); break; }
       const ate = agora() + 60000;
