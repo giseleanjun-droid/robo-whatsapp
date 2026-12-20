@@ -607,7 +607,7 @@ async function main() {
     for (const m of msgs) {
       vistos.add(m.key.id); st.vistos.push(m.key.id);
       const jid = m.key.remoteJid, texto = textoDe(m);
-      if (m.message?.pollUpdateMessage && mapa.has(jid)) {
+      if (m.message?.pollUpdateMessage && (mapa.has(jid) || jid === jidAdmin)) {
         if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; }
         try { if (await votoEnquete(m)) feitos++; } catch (e) { log("voto na enquete: erro", e.message); }
         continue;
@@ -621,7 +621,8 @@ async function main() {
           if (erroSessao) continue;
           const foi = await comandoMeu(texto, m, jid);
           // modo teste: no grupo do robô, o que não é ok/nao vale como pedido de base (TESTE_BASE)
-          if (!foi && TESTE && jid === jidAdmin) { log("msg no grupo do robô -> pedido de teste"); await pedidoDaBase(TESTE_BASE, jid, m, texto); }
+          // no grupo do robô, o que não é comando de virada vale como pedido de TESTE (fingindo ser a TESTE_BASE)
+          if (!foi && jid === jidAdmin) { log("msg no grupo do robô -> pedido de teste"); await pedidoDaBase(TESTE_BASE, jid, m, texto); }
           else log(foi ? "msg no canal: comando de virada" : "msg no canal: não é comando");
         }
         else if ((!m.key.fromMe || TESTE || RX_ETQ.test(texto) || RX_DEV.test(texto) || RX_NOME.test(texto)) && mapa.has(jid)) { if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; } log(`msg no grupo ${mapa.get(jid)}`); await pedidoDaBase(mapa.get(jid), jid, m, texto); }
