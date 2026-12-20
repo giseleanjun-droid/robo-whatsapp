@@ -10,7 +10,7 @@ name: Atendimento dos grupos GO
 #   gh variable set ATEND_ATIVO --body sim -R giseleanjun-droid/robo-whatsapp
 on:
   schedule:
-    - cron: "*/10 0-1,9-23 * * *"     # a cada 10 min, das 06h à 22h50 de Brasília
+    - cron: "*/30 * * * *"     # reserva: se a corrente de rodadas parar, o agendado religa
   workflow_dispatch:
     inputs:
       modo:
@@ -171,13 +171,13 @@ jobs:
         if: always()
         run: rm -rf /tmp/segredos auth_at atend_estado.json atend_grupos.json codigo.txt resultado.json
 
-      - name: Chamar a próxima rodada (das 04h às 22h)
+      - name: Chamar a próxima rodada (24h por dia: parado, o WhatsApp acumula fila e atrasa)
         if: always() && env.PARAR != '1' && env.ATEND_MINUTOS != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           H=$(date +%H)
-          if [ "$H" -ge 4 ] && [ "$H" -lt 23 ]; then
+          if true; then
             gh workflow run atendimento.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" && echo "próxima rodada chamada"
           else
             echo "fora do horário: o agendado das 06h retoma"
