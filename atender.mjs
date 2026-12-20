@@ -32,7 +32,7 @@ const UF = process.env.ATEND_UF || "GO";
 const TESTE = (process.env.GRUPO_TESTE || "").trim();           // link/nome do grupo de teste: só ele é atendido
 const GRUPO_ADMIN = (process.env.ATEND_GRUPO_ADMIN || "Robô Suporte Bases GO").trim();   // canal Gisele <-> robô (aprovações e avisos)
 const TESTE_BASE = (process.env.TESTE_BASE || "GO-W-D041").trim().toUpperCase();
-const JANELA_H = 8;                 // mensagens mais velhas que isso são ignoradas
+const JANELA_H = 16;                 // mensagens mais velhas que isso são ignoradas
 const MAX_AJ = 30;                  // por pedido
 const EXPRESS = "https://newmanage.anjunexpress.com";
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
