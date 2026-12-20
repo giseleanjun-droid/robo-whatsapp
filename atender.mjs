@@ -194,7 +194,7 @@ async function conectar() {
 let sock, eu = new Set();
 const vistos = new Set(st.vistos);   // ids já tratados (inclui o que o próprio robô mandou)
 const recebidas = [];
-let pendentesOk = false, ultimaChegada = 0;
+let pendentesOk = false, ultimaChegada = 0, caiu = false;
 
 async function abrir() {
   for (let t = 1; t <= 3; t++) {
@@ -213,7 +213,7 @@ async function abrir() {
         }
       });
     });
-    if (r.ok) return;
+    if (r.ok) { sock.ev.on("connection.update", (u) => { if (u.connection === "close") caiu = true; }); return; }
     if (r.fatal) throw new Error(r.motivo);
     log("reconectando:", r.motivo);
     sock.end?.(undefined);
@@ -508,9 +508,19 @@ async function main() {
     RX_ETQ.test(m.message?.extendedTextMessage?.text || m.message?.conversation || "");
   const lote = (msgs) => msgs.filter((m) => m?.key?.id && (!vistos.has(m.key.id) || (refazer && minha(m))) && Number(m.messageTimestamp || 0) * 1000 >= limite)
                              .sort((a, b) => Number(a.messageTimestamp) - Number(b.messageTimestamp));
-  for (let volta = 0; volta < 3; volta++) {
+  // fica CONECTADO ouvindo os grupos por ATEND_MINUTOS (o agendador do GitHub atrasa horas; ao terminar,
+  // o workflow chama a próxima rodada). Sem ATEND_MINUTOS: uma passada só, como antes.
+  const fim = agora() + Number(process.env.ATEND_MINUTOS || 0) * 60e3;
+  let ultimoGravar = agora();
+  for (let volta = 0; ; volta++) {
     const msgs = volta === 0 ? [...fila.map((f) => f.m), ...lote(recebidas.splice(0))] : lote(recebidas.splice(0));
-    if (!msgs.length) break;
+    if (!msgs.length) {
+      if (caiu) { log("conexão caiu: encerrando a rodada"); break; }
+      if (agora() >= fim) { if (volta >= 3 || !fim) break; }
+      if (agora() - ultimoGravar > 5 * 60e3) { gravarEstado(); ultimoGravar = agora(); }
+      await espera(agora() < fim ? 15000 : 4000);
+      continue;
+    }
     for (const m of msgs) {
       vistos.add(m.key.id); st.vistos.push(m.key.id);
       const jid = m.key.remoteJid, texto = textoDe(m);
@@ -532,6 +542,11 @@ async function main() {
         await paraMim(`⚠️ Não consegui concluir o comando "${texto.slice(0, 40)}": ${e.message}`).catch(() => {});
       }
     }
+    if (erroSessao && agora() - st.avisoSessao > 3 * 3600e3) {
+      st.avisoSessao = agora();
+      await paraMim("⚠️ Atendimento dos grupos: a sessão do Express venceu. Faça o login (ENTRAR_SRM_E_EXPRESS) para eu responder os pedidos que estão na fila.").catch(() => {});
+    }
+    gravarEstado(); ultimoGravar = agora();
     await espera(4000);
   }
   if (erroSessao && agora() - st.avisoSessao > 3 * 3600e3) {

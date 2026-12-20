@@ -31,6 +31,7 @@ on:
 
 permissions:
   contents: read
+  actions: write     # para a rodada chamar a próxima
 
 concurrency:
   group: atendimento
@@ -39,9 +40,11 @@ concurrency:
 jobs:
   atender:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 75
     env:
       TZ: America/Sao_Paulo
+      # fica conectado ouvindo os grupos por 55 min (o agendador do GitHub atrasa horas); no fim chama a próxima
+      ATEND_MINUTOS: ${{ (github.event.inputs.modo || 'atender') == 'atender' && github.event.inputs.teste != 'sim' && github.event.inputs.so_bases == '' && '55' || '' }}
       MODO: ${{ github.event.inputs.modo || 'atender' }}
       AUTH_DIR: auth_at
       GRUPO_TESTE: ${{ (github.event.inputs.teste == 'sim' || (github.event_name == 'schedule' && vars.ATEND_ATIVO != 'sim')) && secrets.WA_GRUPO_TESTE || '' }}
@@ -162,3 +165,15 @@ jobs:
       - name: Apagar segredos e dados
         if: always()
         run: rm -rf /tmp/segredos auth_at atend_estado.json atend_grupos.json codigo.txt resultado.json
+
+      - name: Chamar a próxima rodada (das 06h às 22h)
+        if: always() && env.PARAR != '1' && env.ATEND_MINUTOS != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          H=$(date +%H)
+          if [ "$H" -ge 6 ] && [ "$H" -lt 23 ]; then
+            gh workflow run atendimento.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" && echo "próxima rodada chamada"
+          else
+            echo "fora do horário: o agendado das 06h retoma"
+          fi
