@@ -52,7 +52,7 @@ jobs:
       AUTH_DIR: auth_at
       GRUPO_TESTE: ${{ (github.event.inputs.teste == 'sim' || (github.event_name == 'schedule' && vars.ATEND_ATIVO != 'sim')) && secrets.WA_GRUPO_TESTE || '' }}
       ATEND_SO_BASES: ${{ github.event.inputs.so_bases || '' }}
-      ATEND_PEDIDOS: ${{ github.event.inputs.pedidos || '' }}
+      ATEND_PEDIDOS: ${{ github.event.inputs.pedidos || vars.ATEND_PEDIDOS || '' }}
       ATEND_EXECUTAR: ${{ github.event.inputs.executar_virada || '' }}
       ATEND_REFAZER_MIN: ${{ github.event.inputs.refazer_min || '' }}
       TESTE_BASE: ${{ vars.ATEND_TESTE_BASE || 'GO-W-D041' }}
