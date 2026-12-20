@@ -21,9 +21,10 @@ import fs from "node:fs";
 import pino from "pino";
 import * as B from "@whiskeysockets/baileys";
 import { PDFDocument } from "pdf-lib";
+import crypto from "node:crypto";
 
 const makeWASocket = B.makeWASocket || B.default?.default || B.default;
-const { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, Browsers, jidNormalizedUser } = B;
+const { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, fetchLatestWaWebVersion, Browsers, jidNormalizedUser, decryptPollVote } = B;
 
 const AUTH = process.env.AUTH_DIR || "auth_at";
 const ESTADO = process.env.ATEND_ESTADO || "atend_estado.json";
@@ -366,6 +367,56 @@ async function executarVirada(id, outra) {
   delete st.pend[id];
 }
 
+// ---------------------------------------------------------------- enquete do "Robô" (Gisele, 19/12)
+const OPCOES = ["🏷️ 1. Gerar nova etiqueta", "🏷️ 2. Correção de etiqueta com erro de malha para nova base", "🔑 3. Gerar novo código de devolução"];
+const chaveAguardo = (jid, m) => `${jid}|${jidNormalizedUser(m.key.participant || m.key.remoteJid || "")}`;
+
+async function enquete(base, jid, m) {
+  const r = await enviar(jid, { poll: { name: "🤖 Oi! Sou o Robô do suporte da especialista Gisele. Posso ajudar com:\n\nSelecione o número na enquete para que eu possa te ajudar.", values: OPCOES, selectableCount: 1 } }, m);
+  const sec = r?.message?.messageContextInfo?.messageSecret;
+  if (!r?.key?.id || !sec) { log(base, "enquete sem chave: não vou conseguir ler o voto"); return; }
+  st.enquetes ??= {};
+  for (const [k, e] of Object.entries(st.enquetes)) if (agora() - e.ts > 24 * 3600e3) delete st.enquetes[k];
+  st.enquetes[r.key.id] = { base, jid, sec: Buffer.from(sec).toString("base64"), criador: r.key.participant || null,
+                            pedido: { key: m.key, texto: textoDe(m).slice(0, 200) }, ts: agora() };
+}
+
+async function votoEnquete(m) {
+  const g = m.message || {};
+  const pu = g.pollUpdateMessage;
+  const e = st.enquetes?.[pu?.pollCreationMessageKey?.id];
+  if (!e) return false;
+  // a chave depende de quem criou e de quem votou, que podem vir como número (PN) ou LID: tenta as combinações
+  const lid = sock.user?.lid ? jidNormalizedUser(sock.user.lid) : null;
+  const criadores = [...new Set([st.eu, lid, e.criador && jidNormalizedUser(e.criador)].filter(Boolean))];
+  const p = m.key.participant || m.key.remoteJid;
+  const votantes = new Set([p, m.key.participantAlt, m.key.participantPn].filter(Boolean).map((x) => jidNormalizedUser(x)));
+  try { const pn = await sock.signalRepository?.lidMapping?.getPNForLID?.(p); if (pn) votantes.add(jidNormalizedUser(pn)); } catch {}
+  try { const l2 = await sock.signalRepository?.lidMapping?.getLIDForPN?.(p); if (l2) votantes.add(jidNormalizedUser(l2)); } catch {}
+  let voto = null;
+  for (const c of criadores) for (const v of votantes) {
+    if (voto) break;
+    try { voto = decryptPollVote(pu.vote, { pollCreatorJid: c, pollMsgId: pu.pollCreationMessageKey.id, pollEncKey: Buffer.from(e.sec, "base64"), voterJid: v }); } catch {}
+  }
+  if (!voto) { log(e.base, "voto na enquete: não consegui abrir"); return true; }
+  const hashes = (voto.selectedOptions || []).map((h) => Buffer.from(h).toString("hex"));
+  const op = OPCOES.findIndex((o) => hashes.includes(crypto.createHash("sha256").update(o).digest("hex"))) + 1;
+  if (!op) { log(e.base, "voto retirado/vazio"); return true; }
+  log(e.base, `enquete: opção ${op}`);
+  const orig = { key: m.key, message: { conversation: OPCOES[op - 1] } };   // responde marcando quem votou
+  if (op === 3) {
+    const lista = e.base.split("/");
+    if (lista.length === 1) return (await codigoDevolucao(e.base, e.jid, orig), true);
+    return (await pedidoDaBase(e.base, e.jid, orig, "código de devolução"), true);
+  }
+  st.aguardo ??= {};
+  for (const [k, a] of Object.entries(st.aguardo)) if (agora() - a.ts > 2 * 3600e3) delete st.aguardo[k];
+  st.aguardo[chaveAguardo(e.jid, m)] = { op, ts: agora() };
+  await enviar(e.jid, { text: op === 1 ? "🏷️ Certo! Me mande a(s) AJ que precisam de etiqueta nova (pode ser mais de uma)." :
+                                         "🏷️ Certo! Me mande a(s) AJ com erro de malha. Vou validar o CEP e preparar a correção para a nova base." }, orig);
+  return true;
+}
+
 async function pedidoDaBase(base, jid, m, texto) {
   // resposta EM CIMA de uma mensagem com AJs (ex.: a Gisele responde "etiqueta" na lista que a base mandou):
   // usa as AJs da mensagem citada e responde em cima dela, marcando quem pediu
@@ -411,12 +462,18 @@ async function pedidoDaBase(base, jid, m, texto) {
   }
   if (!ajs.length) {
     if (RX_NOME.test(t)) {
-      await enviar(jid, { text: "🤖 Oi! Sou o Robô do suporte. Posso ajudar com:\n\n🏷️ *Etiqueta*: mande a AJ e a palavra etiqueta (ex.: _Robô, etiqueta AJ261204189057901_)\n🔑 *Código de devolução*: escreva _Robô, código de devolução_" }, m);
-      log(base, "chamaram o Robô sem pedido: ajuda enviada"); return;
+      await enquete(base, jid, m);
+      log(base, "chamaram o Robô sem pedido: enquete enviada"); return;
     }
     log(base, "mensagem sem pedido: ignorada"); return;
   }
   // só as palavras "etiqueta" e "código de devolução" disparam o robô (Gisele, 19/12)
+  const ag = st.aguardo?.[chaveAguardo(jid, m)];
+  if (ag && agora() - ag.ts < 2 * 3600e3) {
+    delete st.aguardo[chaveAguardo(jid, m)];
+    log(base, `AJs depois da enquete (opção ${ag.op})`);
+    return proporVirada(base, jid, ajs, m, t, ag.op === 2);
+  }
   if (!RX_ETQ.test(t) && !RX_NOME.test(t)) { log(base, "AJ sem a palavra etiqueta: ignorado"); return; }   // "Robô, AJ…" vale como pedido de etiqueta
   if (RX_VIRA.test(t)) return proporVirada(base, jid, ajs, m, t, true);   // etiqueta + erro de CEP/virar: direto para a virada
   {
@@ -538,6 +595,11 @@ async function main() {
     for (const m of msgs) {
       vistos.add(m.key.id); st.vistos.push(m.key.id);
       const jid = m.key.remoteJid, texto = textoDe(m);
+      if (m.message?.pollUpdateMessage && mapa.has(jid)) {
+        if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; }
+        try { if (await votoEnquete(m)) feitos++; } catch (e) { log("voto na enquete: erro", e.message); }
+        continue;
+      }
       if (!texto) {
         if (mapa.has(jid) || jid === jidAdmin) log(`msg sem texto em ${mapa.get(jid) || "canal"}: ${m.messageStubType ? "stub " + m.messageStubType + " " + (m.messageStubParameters || []).join(" ") : Object.keys(m.message || {}).join(",") || "vazia"}`);
         continue;
