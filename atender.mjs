@@ -199,7 +199,7 @@ let pendentesOk = false, ultimaChegada = 0, caiu = false;
 async function abrir() {
   for (let t = 1; t <= 3; t++) {
     sock = await conectar();
-    sock.ev.on("messages.upsert", ({ messages }) => { for (const m of messages || []) { recebidas.push(m); ultimaChegada = agora(); } });
+    sock.ev.on("messages.upsert", ({ messages, type }) => { for (const m of messages || []) { recebidas.push(m); ultimaChegada = agora(); } if (process.env.ATEND_MINUTOS && messages?.length) log(`chegou: ${messages.length} (${type})`); });
     const r = await new Promise((resolve) => {
       const to = setTimeout(() => resolve({ ok: false, motivo: "tempo esgotado" }), 90000);
       sock.ev.on("connection.update", (u) => {
@@ -524,7 +524,10 @@ async function main() {
     for (const m of msgs) {
       vistos.add(m.key.id); st.vistos.push(m.key.id);
       const jid = m.key.remoteJid, texto = textoDe(m);
-      if (!texto) continue;
+      if (!texto) {
+        if (mapa.has(jid) || jid === jidAdmin) log(`msg sem texto em ${mapa.get(jid) || "canal"}: ${m.messageStubType ? "stub " + m.messageStubType + " " + (m.messageStubParameters || []).join(" ") : Object.keys(m.message || {}).join(",") || "vazia"}`);
+        continue;
+      }
       try {
         if (m.key.fromMe && (eu.has(jidNormalizedUser(jid)) || (jidAdmin && jid === jidAdmin))) {
           if (erroSessao) continue;
