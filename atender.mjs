@@ -157,6 +157,7 @@ const RX_AJ = /\bAJ(?:GP)?\s?\d{12,18}\b/gi;   // AJ normal e AJGP (grande porte
 const RX_DEV = /c[oó]d(igo|\.)?\s*(de\s*)?devolu|c[oó]d(igo)?\s*dev\b|codigo\s*de\s*retorno|c[oó]digo\s*para\s*devolver/i;
 const RX_VIRA = /\bvira(r|da|gem|m)?\b|\bvirem\b|transferi|outra base|base errada|\bcep\b|\bmalha\b|endere[cç]o errado|(mudar|trocar|alterar)\s+(de\s+|a\s+|o\s+)?(base|ponto)/i;
 const RX_ETQ = /etiqueta|reimpress|reimprim/i;
+const RX_NOME = /(^|[^\p{L}])rob[oô]([^\p{L}]|$)/iu;   // o nome dele: "Robô" (opcional; ajuda quando o pedido não é claro)
 const RX_DIRETO = /rasgad|ileg[ií]vel|apagad|danificad|molhad|borrad|sem etiqueta|n[aã]o (d[aá]|consigo|da pra|dá pra) (pra |para )?(ler|bipar|ver)|\bbaixa\b/i;
 const RX_BASE = /\b([A-Z]{2})\s*-?\s*W\s*-?\s*(D|MD|FQ|A)\s*-?\s*0*(\d{1,3})\b/i;
 
@@ -408,9 +409,15 @@ async function pedidoDaBase(base, jid, m, texto) {
     log(base, "pergunta de base do código enviada");
     return;
   }
-  if (!ajs.length) { log(base, "mensagem sem pedido: ignorada"); return; }
+  if (!ajs.length) {
+    if (RX_NOME.test(t)) {
+      await enviar(jid, { text: "🤖 Oi! Sou o Robô do suporte. Posso ajudar com:\n\n🏷️ *Etiqueta*: mande a AJ e a palavra etiqueta (ex.: _Robô, etiqueta AJ261204189057901_)\n🔑 *Código de devolução*: escreva _Robô, código de devolução_" }, m);
+      log(base, "chamaram o Robô sem pedido: ajuda enviada"); return;
+    }
+    log(base, "mensagem sem pedido: ignorada"); return;
+  }
   // só as palavras "etiqueta" e "código de devolução" disparam o robô (Gisele, 19/12)
-  if (!RX_ETQ.test(t)) { log(base, "AJ sem a palavra etiqueta: ignorado"); return; }
+  if (!RX_ETQ.test(t) && !RX_NOME.test(t)) { log(base, "AJ sem a palavra etiqueta: ignorado"); return; }   // "Robô, AJ…" vale como pedido de etiqueta
   if (RX_VIRA.test(t)) return proporVirada(base, jid, ajs, m, t, true);   // etiqueta + erro de CEP/virar: direto para a virada
   {
     if (RX_DIRETO.test(t)) return proporVirada(base, jid, ajs, m, t);
@@ -543,7 +550,7 @@ async function main() {
           if (!foi && TESTE && jid === jidAdmin) { log("msg no grupo do robô -> pedido de teste"); await pedidoDaBase(TESTE_BASE, jid, m, texto); }
           else log(foi ? "msg no canal: comando de virada" : "msg no canal: não é comando");
         }
-        else if ((!m.key.fromMe || TESTE || RX_ETQ.test(texto) || RX_DEV.test(texto)) && mapa.has(jid)) { if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; } log(`msg no grupo ${mapa.get(jid)}`); await pedidoDaBase(mapa.get(jid), jid, m, texto); }
+        else if ((!m.key.fromMe || TESTE || RX_ETQ.test(texto) || RX_DEV.test(texto) || RX_NOME.test(texto)) && mapa.has(jid)) { if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; } log(`msg no grupo ${mapa.get(jid)}`); await pedidoDaBase(mapa.get(jid), jid, m, texto); }
         else continue;
         feitos++;
       } catch (e) {
