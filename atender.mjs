@@ -499,6 +499,13 @@ async function main() {
   for (const id of String(process.env.ATEND_EXECUTAR || "").split(/[\s,]+/).filter(Boolean)) {
     try { await executarVirada(id, null); } catch (e) { log("executar virada", id, ":", e.message); await paraMim(`⚠️ Virada #${id}: erro no Express (${e.message}).`); }
   }
+  for (const item of String(process.env.ATEND_PEDIDOS || "").split(";").map((x) => x.trim()).filter(Boolean)) {
+    const [b, ...resto] = item.split("|"); const base = b.trim().toUpperCase(), texto = resto.join("|").trim();
+    const jid = [...mapa].find(([, v]) => v.split("/").includes(base))?.[0];
+    if (!jid) { log("pedido manual: grupo não achado", base); continue; }
+    const m = { key: { remoteJid: jid, fromMe: true, id: "MANUAL" + agora() }, message: { conversation: texto } };
+    try { log("pedido manual", base); await pedidoDaBase(mapa.get(jid), jid, m, texto); } catch (e) { log("pedido manual erro:", e.message); }
+  }
   const limite = agora() - JANELA_H * 3600e3;
   let feitos = 0, erroSessao = null;
   // os da fila (sessão do Express tinha caído) vão primeiro
@@ -536,7 +543,7 @@ async function main() {
           if (!foi && TESTE && jid === jidAdmin) { log("msg no grupo do robô -> pedido de teste"); await pedidoDaBase(TESTE_BASE, jid, m, texto); }
           else log(foi ? "msg no canal: comando de virada" : "msg no canal: não é comando");
         }
-        else if ((!m.key.fromMe || TESTE || (citado(m)?.stanzaId && (RX_ETQ.test(texto) || RX_DEV.test(texto)))) && mapa.has(jid)) { if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; } log(`msg no grupo ${mapa.get(jid)}`); await pedidoDaBase(mapa.get(jid), jid, m, texto); }
+        else if ((!m.key.fromMe || TESTE || RX_ETQ.test(texto) || RX_DEV.test(texto)) && mapa.has(jid)) { if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; } log(`msg no grupo ${mapa.get(jid)}`); await pedidoDaBase(mapa.get(jid), jid, m, texto); }
         else continue;
         feitos++;
       } catch (e) {
