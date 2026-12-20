@@ -196,12 +196,12 @@ async function conectar() {
 let sock, eu = new Set();
 const vistos = new Set(st.vistos);   // ids já tratados (inclui o que o próprio robô mandou)
 const recebidas = [];
-let pendentesOk = false, ultimaChegada = 0, caiu = false;
+let pendentesOk = false, ultimaChegada = 0, caiu = false, emDia = false, avisouEmDia = false;
 
 async function abrir() {
   for (let t = 1; t <= 3; t++) {
     sock = await conectar();
-    sock.ev.on("messages.upsert", ({ messages, type }) => { for (const m of messages || []) { recebidas.push(m); ultimaChegada = agora(); } if (process.env.ATEND_MINUTOS && messages?.length) {
+    sock.ev.on("messages.upsert", ({ messages, type }) => { for (const m of messages || []) { recebidas.push(m); ultimaChegada = agora(); if (Number(m.messageTimestamp || 0) * 1000 > agora() - 180000) emDia = true; } if (process.env.ATEND_MINUTOS && messages?.length) {
       const ts = messages.map((m) => Number(m.messageTimestamp || 0)).filter(Boolean);
       const novo = ts.length ? new Date(Math.max(...ts) * 1000).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "?";
       const meus = messages.filter((m) => m.key?.fromMe).length, stubs = messages.filter((m) => m.messageStubType).length;
@@ -575,7 +575,8 @@ async function main() {
     const m = { key: { remoteJid: jid, fromMe: true, id: "MANUAL" + agora() }, message: { conversation: texto } };
     try { log("pedido manual", base); await pedidoDaBase(mapa.get(jid), jid, m, texto); } catch (e) { log("pedido manual erro:", e.message); }
   }
-  const limite = agora() - JANELA_H * 3600e3;
+  // ATEND_JANELA_MIN (variável do repositório): pula a fila atrasada, só atende o que tem menos de N minutos
+  const limite = agora() - (Number(process.env.ATEND_JANELA_MIN || 0) ? Number(process.env.ATEND_JANELA_MIN) * 60e3 : JANELA_H * 3600e3);
   let feitos = 0, erroSessao = null;
   // os da fila (sessão do Express tinha caído) vão primeiro
   const fila = st.fila.splice(0);
@@ -594,6 +595,7 @@ async function main() {
       if (agora() >= fim) { if (volta >= 3 || !fim) break; await espera(4000); continue; }
       // O WhatsApp não entrega mensagem ao vivo para este aparelho (fica "offline" para não calar o celular
       // da Gisele): ele só recebe a fila ao CONECTAR. Então desconecta, espera e reconecta a cada ~1 min.
+      if (emDia && !avisouEmDia && process.env.ATEND_JANELA_MIN) { avisouEmDia = true; await paraMim("✅ Fila do WhatsApp em dia: o Robô já está recebendo as mensagens na hora. Pode testar.").catch(() => {}); log("fila em dia: aviso enviado"); }
       gravarEstado(); ultimoGravar = agora();
       sock.ev.removeAllListeners?.("connection.update");
       sock.end?.(undefined);
