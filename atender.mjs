@@ -201,7 +201,12 @@ let pendentesOk = false, ultimaChegada = 0, caiu = false;
 async function abrir() {
   for (let t = 1; t <= 3; t++) {
     sock = await conectar();
-    sock.ev.on("messages.upsert", ({ messages, type }) => { for (const m of messages || []) { recebidas.push(m); ultimaChegada = agora(); } if (process.env.ATEND_MINUTOS && messages?.length) log(`chegou: ${messages.length} (${type})`); });
+    sock.ev.on("messages.upsert", ({ messages, type }) => { for (const m of messages || []) { recebidas.push(m); ultimaChegada = agora(); } if (process.env.ATEND_MINUTOS && messages?.length) {
+      const ts = messages.map((m) => Number(m.messageTimestamp || 0)).filter(Boolean);
+      const novo = ts.length ? new Date(Math.max(...ts) * 1000).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "?";
+      const meus = messages.filter((m) => m.key?.fromMe).length, stubs = messages.filter((m) => m.messageStubType).length;
+      log(`chegou: ${messages.length} (${type}) · mais nova ${novo} · minhas ${meus} · stubs ${stubs} · já vistas ${messages.filter((m) => vistos.has(m.key?.id)).length}`);
+    } });
     const r = await new Promise((resolve) => {
       const to = setTimeout(() => resolve({ ok: false, motivo: "tempo esgotado" }), 90000);
       sock.ev.on("connection.update", (u) => {
