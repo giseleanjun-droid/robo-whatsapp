@@ -586,10 +586,17 @@ async function main() {
   for (let volta = 0; ; volta++) {
     const msgs = volta === 0 ? [...fila.map((f) => f.m), ...lote(recebidas.splice(0))] : lote(recebidas.splice(0));
     if (!msgs.length) {
-      if (caiu) { log("conexão caiu: encerrando a rodada"); break; }
-      if (agora() >= fim) { if (volta >= 3 || !fim) break; }
-      if (agora() - ultimoGravar > 5 * 60e3) { gravarEstado(); ultimoGravar = agora(); }
-      await espera(agora() < fim ? 15000 : 4000);
+      if (agora() >= fim) { if (volta >= 3 || !fim) break; await espera(4000); continue; }
+      // O WhatsApp não entrega mensagem ao vivo para este aparelho (fica "offline" para não calar o celular
+      // da Gisele): ele só recebe a fila ao CONECTAR. Então desconecta, espera e reconecta a cada ~1 min.
+      gravarEstado(); ultimoGravar = agora();
+      sock.ev.removeAllListeners?.("connection.update");
+      sock.end?.(undefined);
+      await espera(45000);
+      pendentesOk = false; ultimaChegada = 0; caiu = false;
+      try { await abrir(); } catch (e) { log("reconectar falhou:", e.message); break; }
+      const ate = agora() + 60000;
+      while (agora() < ate && !(pendentesOk && agora() - ultimaChegada > 8000)) await espera(1500);
       continue;
     }
     for (const m of msgs) {
