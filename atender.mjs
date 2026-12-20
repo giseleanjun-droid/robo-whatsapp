@@ -423,6 +423,8 @@ async function votoEnquete(m) {
 }
 
 async function pedidoDaBase(base, jid, m, texto) {
+  // avisos/comunicados (ex.: a explicação do Robô mandada nos grupos) não são pedidos
+  if (texto.length > 350 || /@all\b|como chamar o rob[oô]|novo: rob[oô]/i.test(texto)) { log(base, "comunicado: ignorado"); return; }
   // resposta EM CIMA de uma mensagem com AJs (ex.: a Gisele responde "etiqueta" na lista que a base mandou):
   // usa as AJs da mensagem citada e responde em cima dela, marcando quem pediu
   const qc = citado(m);
@@ -434,7 +436,7 @@ async function pedidoDaBase(base, jid, m, texto) {
     return pedidoDaBase(base, jid, origem, `${texto} ${qtxt}`);
   }
   RX_AJ.lastIndex = 0;
-  const ajs = [...new Set((texto.match(RX_AJ) || []).map((a) => a.toUpperCase().replace(/\s/g, "")))].slice(0, MAX_AJ);
+  const ajs = [...new Set((texto.match(RX_AJ) || []).map((a) => a.toUpperCase().replace(/\s/g, "")))].filter((a) => !/^AJ(GP)?\d{2}0{6,}/.test(a)).slice(0, MAX_AJ);   // AJ de exemplo (AJ2600000…) não conta
   const q = citado(m);
   const t = texto.trim();
   // resposta 1 / 2 à pergunta do robô
