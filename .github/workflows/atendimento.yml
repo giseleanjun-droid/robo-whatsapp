@@ -171,13 +171,13 @@ jobs:
         if: always()
         run: rm -rf /tmp/segredos auth_at atend_estado.json atend_grupos.json codigo.txt resultado.json
 
-      - name: Chamar a próxima rodada (das 06h às 22h)
+      - name: Chamar a próxima rodada (das 04h às 22h)
         if: always() && env.PARAR != '1' && env.ATEND_MINUTOS != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           H=$(date +%H)
-          if [ "$H" -ge 6 ] && [ "$H" -lt 23 ]; then
+          if [ "$H" -ge 4 ] && [ "$H" -lt 23 ]; then
             gh workflow run atendimento.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" && echo "próxima rodada chamada"
           else
             echo "fora do horário: o agendado das 06h retoma"
