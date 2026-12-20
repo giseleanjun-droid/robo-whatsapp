@@ -171,7 +171,7 @@ jobs:
         if: always()
         run: rm -rf /tmp/segredos auth_at atend_estado.json atend_grupos.json codigo.txt resultado.json
 
-      - name: Chamar a próxima rodada (24h por dia: parado, o WhatsApp acumula fila e atrasa)
+      - name: Chamar a próxima rodada (24h por dia, parado o WhatsApp acumula fila)
         if: always() && env.PARAR != '1' && env.ATEND_MINUTOS != ''
         env:
           GH_TOKEN: ${{ github.token }}
