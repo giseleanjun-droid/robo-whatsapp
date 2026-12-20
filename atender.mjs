@@ -628,7 +628,7 @@ async function main() {
           if (!foi && jid === jidAdmin) { log("msg no grupo do robô -> pedido de teste"); await pedidoDaBase(TESTE_BASE, jid, m, texto); }
           else log(foi ? "msg no canal: comando de virada" : "msg no canal: não é comando");
         }
-        else if ((!m.key.fromMe || TESTE || RX_ETQ.test(texto) || RX_DEV.test(texto) || RX_NOME.test(texto)) && mapa.has(jid)) { if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; } log(`msg no grupo ${mapa.get(jid)}`); await pedidoDaBase(mapa.get(jid), jid, m, texto); }
+        else if ((!m.key.fromMe || TESTE || RX_ETQ.test(texto) || RX_DEV.test(texto) || RX_NOME.test(texto) || st.aguardo?.[chaveAguardo(jid, m)]) && mapa.has(jid)) { if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; } log(`msg no grupo ${mapa.get(jid)}`); await pedidoDaBase(mapa.get(jid), jid, m, texto); }
         else continue;
         feitos++;
       } catch (e) {
