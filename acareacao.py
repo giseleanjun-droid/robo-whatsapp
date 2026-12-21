@@ -67,6 +67,35 @@ def montar(linhas, agora):
     return t
 
 
+def status_express(ajs):
+    """21/12: status atual de cada AJ no Express (Pedido entregue etc.). {aj: (codigo, nome)}; {} se não der."""
+    import requests
+    arq = os.environ.get("MANAGE_SESSAO", "")
+    try:
+        e = json.loads(Path(arq).read_text(encoding="utf-8"))
+        tok = next(i["value"] for o in e.get("origins", []) for i in o.get("localStorage", [])
+                   if i.get("name") == "vue_admin_template_token-management" and i.get("value"))
+    except Exception as ex:
+        print(f"Express: sem sessão ({ex}); a lista sai sem tirar os entregues")
+        return {}
+    out = {}
+    for i in range(0, len(ajs), 200):
+        lote = ajs[i:i + 200]
+        try:
+            r = requests.post("https://newmanage.anjunexpress.com/admin/orderWaybill/page", timeout=120,
+                              json={"pageSize": 200, "pageNumber": 1, "params": {"waybillStatus": [], "waybillNumbers": lote, "dataType": 1}},
+                              headers={"token": tok, "origin": "https://manage.anjunexpress.com", "referer": "https://manage.anjunexpress.com/"}).json()
+        except Exception as ex:
+            print(f"Express: falhou ({ex}); a lista sai sem tirar os entregues")
+            return {}
+        if str(r.get("code")) != "200":
+            print(f"Express: {r.get('code')} {r.get('msg')}; a lista sai sem tirar os entregues")
+            return {}
+        for x in (r.get("data") or {}).get("records") or []:
+            out[str(x.get("waybillNumber") or "").upper()] = (str(x.get("waybillStatus")), x.get("waybillStatusName") or "")
+    return out
+
+
 def main():
     cred = service_account.Credentials.from_service_account_file(os.environ["DRIVE_TOKEN"], scopes=lm.ESCOPO)
     s = AuthorizedSession(cred)
@@ -80,6 +109,12 @@ def main():
     for r in linhas:
         r["vence"] = str(r.get("vence") or "")[:10]
         r["resposta"] = " ".join(str(r.get("resposta") or "").split())
+    # tira o que já foi ENTREGUE (status 10 "Pedido entregue" no Express) - pedido da Gisele em 21/12
+    st = status_express([r["aj"] for r in linhas])
+    if st:
+        antes = len(linhas)
+        linhas = [r for r in linhas if st.get(str(r["aj"]).upper(), ("", ""))[0] != "10"]
+        print(f"entregues retirados: {antes - len(linhas)}")
     linhas.sort(key=lambda r: (UFS.index(r["uf"]), r["base"], r["vence"]))
 
     gid = lm.achar(s, pasta, lm.NOME_GRUPOS)
