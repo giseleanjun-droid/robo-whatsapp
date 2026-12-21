@@ -2,7 +2,8 @@
 """
 recado.py - 21/12: RECADO avulso da Gisele (mesmo texto) para o grupo de cada base de um ou mais estados.
 
-O texto vem do segredo RECADO_JSON {"data": "AAAA-MM-DD", "ufs": ["GO"], "texto": "..."} (repositório público: o
+O texto vem do segredo RECADO_JSON {"data": "AAAA-MM-DD", "ufs": ["GO"], "texto": "...", "opcoes": [...]} (com
+"opcoes" vira ENQUETE; repositório público: o
 texto não fica no código nem no log). Só envia se "data" for HOJE, para não repetir recado antigo.
 "{base}" no texto vira o código da base. Bases que dividem o mesmo grupo recebem uma mensagem só.
 SO_BASES limita as bases (reenvio de quem faltou). Saída: mensagens.json (o enviar.mjs manda).
@@ -43,7 +44,9 @@ def main():
         grupo, link = str(r.get(cg) or "").strip(), str(r.get(cl) or "").strip() if cl else ""
         por_grupo.setdefault(grupo.upper() or link or b, {"bases": [], "grupo": grupo, "link": link})["bases"].append(b)
     out = [{"base": "/".join(x["bases"]), "uf": x["bases"][0][:2], "grupo": x["grupo"], "link": x["link"],
-            "texto": rec["texto"].replace("{base}", " e ".join(x["bases"]))} for x in por_grupo.values()]
+            "texto": rec["texto"].replace("{base}", " e ".join(x["bases"])),
+            **({"enquete": {"nome": rec["texto"].replace("{base}", " e ".join(x["bases"])), "opcoes": rec["opcoes"]}}
+               if rec.get("opcoes") else {})} for x in por_grupo.values()]
     (Path(__file__).parent / "mensagens.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     print(f"recado: {len(out)} grupos ({' '.join(rec['ufs'])})")
 
