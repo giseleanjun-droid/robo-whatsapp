@@ -25,7 +25,7 @@ AQUI = Path(__file__).parent
 FUSO = ZoneInfo("America/Sao_Paulo")
 UFS = os.environ.get("ACAR_UFS", "GO DF TO").upper().split()
 GRUPO_BASE = os.environ.get("ACAR_GRUPO", "DF-71").strip().upper()
-MAX_LINHAS = 60
+MAX_LINHAS = 200   # 21/12: 138 casos em GO+DF+TO; a lista completa cabe numa mensagem
 
 
 def ddmm(d):
