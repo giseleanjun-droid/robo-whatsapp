@@ -196,8 +196,8 @@ async function main() {
         }
       }
       const texto = mencoes.length ? mencoes.map((j) => "@" + j.split("@")[0]).join(" ") + "\n" + it.texto : it.texto;
-      // it.enquete = {nome, opcoes}: manda a enquete (1 voto por pessoa) no lugar do texto
-      if (it.enquete) await sock.sendMessage(jid, { poll: { name: it.enquete.nome, values: it.enquete.opcoes, selectableCount: 1 } });
+      // it.enquete = {nome, opcoes, varias}: manda a enquete (varias = pode marcar mais de uma opção) no lugar do texto
+      if (it.enquete) await sock.sendMessage(jid, { poll: { name: it.enquete.nome, values: it.enquete.opcoes, selectableCount: it.enquete.varias ? 0 : 1 } });
       else await sock.sendMessage(jid, mencoes.length ? { text: texto, mentions: mencoes } : { text: texto });
       if ((it.mencoes || []).length) log(it.base, `marcados: ${mencoes.length} de ${it.mencoes.length}`);
       // fechamento do mês: o PDF da base logo depois da mensagem

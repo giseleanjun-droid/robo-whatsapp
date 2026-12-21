@@ -45,7 +45,7 @@ def main():
         por_grupo.setdefault(grupo.upper() or link or b, {"bases": [], "grupo": grupo, "link": link})["bases"].append(b)
     out = [{"base": "/".join(x["bases"]), "uf": x["bases"][0][:2], "grupo": x["grupo"], "link": x["link"],
             "texto": rec["texto"].replace("{base}", " e ".join(x["bases"])),
-            **({"enquete": {"nome": rec["texto"].replace("{base}", " e ".join(x["bases"])), "opcoes": rec["opcoes"]}}
+            **({"enquete": {"nome": rec["texto"].replace("{base}", " e ".join(x["bases"])), "opcoes": rec["opcoes"], "varias": bool(rec.get("varias"))}}
                if rec.get("opcoes") else {})} for x in por_grupo.values()]
     (Path(__file__).parent / "mensagens.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     print(f"recado: {len(out)} grupos ({' '.join(rec['ufs'])})")
