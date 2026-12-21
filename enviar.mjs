@@ -42,6 +42,9 @@ async function conectar() {
     markOnlineOnConnect: false, syncFullHistory: false, printQRInTerminal: false,
   });
   sock.ev.on("creds.update", saveCreds);
+  sock.ev.on("connection.update", (u) => {
+    if (u.connection === "close") { sock.caiu = true; sock.codigoQueda = u.lastDisconnect?.error?.output?.statusCode; }
+  });
   return { sock, state };
 }
 
@@ -139,7 +142,7 @@ async function main() {
     return 0;
   }
 
-  const sock = await abrir({ prazoMs: 120000 });
+  let sock = await abrir({ prazoMs: 120000 });
   log("conectado ao WhatsApp");
   if (MODO === "vigia") {   // vigia das 21h: só confere se a conta continua pareada (não lê matriz, não envia)
     fs.writeFileSync("resultado.json", JSON.stringify([{ base: "-", status: "conectado" }]));
@@ -152,8 +155,28 @@ async function main() {
   const itens = JSON.parse(fs.readFileSync("mensagens.json", "utf-8"));
   log(`grupos na conta: ${total} · bases na matriz: ${itens.length}${GRUPO_TESTE ? " · MODO TESTE (tudo no grupo de teste)" : ""}`);
 
+  // 21/12: a conexão caiu no meio da evolução das 18h08 e as 50 bases seguintes falharam. Agora reconecta e continua.
+  let quedas = 0;
+  const garantirConexao = async () => {
+    if (!sock.caiu) return;
+    if (++quedas > 8) throw new Error("conexão caindo sem parar");
+    log(`conexão caiu (${sock.codigoQueda ?? "?"}): reconectando`);
+    sock.end?.(undefined);
+    await espera(5000);
+    sock = await abrir({ prazoMs: 120000 });
+    await espera(4000);
+    log("reconectado");
+  };
+
   const resultado = [];
-  for (const it of itens) {
+  const fila = itens.map((it) => ({ it, vez: 1 }));
+  while (fila.length) {
+    const { it, vez } = fila.shift();
+    try { await garantirConexao(); } catch (e) {   // sem conexão: registra quem faltou e encerra
+      log("não reconectou:", e.message);
+      for (const x of [it, ...fila.map((f) => f.it)]) resultado.push({ base: x.base, status: "falhou: sem conexão" });
+      break;
+    }
     if (!GRUPO_TESTE && !it.grupo && !it.link) { resultado.push({ base: it.base, status: "sem grupo configurado" }); continue; }
     const jid = await jidDoGrupo(sock, it, porNome);
     if (!jid) { resultado.push({ base: it.base, status: "grupo não encontrado" }); log(it.base, "grupo não encontrado"); continue; }
@@ -185,8 +208,15 @@ async function main() {
       resultado.push({ base: it.base, status: "enviado", hora: new Date().toISOString() });
       log(it.base, "enviado");
     } catch (e) {
+      // só repete quando a conexão estava fechada (a mensagem não saiu); outro erro não repete, para não duplicar
+      if (vez === 1 && (sock.caiu || /connection closed/i.test(e.message))) {
+        sock.caiu = true;
+        log(it.base, "conexão fechada: tenta de novo");
+        fila.unshift({ it, vez: 2 });
+        continue;
+      }
       resultado.push({ base: it.base, status: "falhou: " + e.message });
-      log(it.base, "falhou");
+      log(it.base, "falhou:", String(e.message).slice(0, 60));
     }
     await espera((PAUSA_MIN + Math.random() * (PAUSA_MAX - PAUSA_MIN)) * 1000);
   }

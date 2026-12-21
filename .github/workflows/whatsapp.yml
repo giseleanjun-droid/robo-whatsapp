@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       modo:
-        description: "enviar | evolucao (evolução do dia: turno = 14h18_30-11) | fechamento (turno = AAAA-MM) | senhas (aviso de login no grupo de teste) | aviso (aviso avulso por base: aba 📲 MENSAGENS da planilha 'Devolução de pacotes - bases') | expedicao (expedição do GO-74 por bairro) | plano (10h33: lembrete do plano de ação do dia no grupo de cada base, turno = AAAA-MM-DD) | acareacao (acareações em processamento no grupo DF-71; vai sozinho depois da evolução da tarde, rodada 14h08) | grupos (só confere os grupos, não envia) | vigia (só testa a conexão) | parear (conectar o WhatsApp)"
+        description: "enviar | evolucao (evolução do dia: turno = 14h18_30-11) | fechamento (turno = AAAA-MM) | senhas (aviso de login no grupo de teste) | aviso (aviso avulso por base: aba 📲 MENSAGENS da planilha 'Devolução de pacotes - bases') | expedicao (expedição do GO-74 por bairro) | plano (10h33: lembrete do plano de ação do dia no grupo de cada base, turno = AAAA-MM-DD) | acareacao (acareações em processamento no grupo DF-71; vai sozinho depois da evolução da tarde, rodada 14h08) | recado (recado avulso do segredo RECADO_JSON, por estado) | grupos (só confere os grupos, não envia) | vigia (só testa a conexão) | parear (conectar o WhatsApp)"
         default: "enviar"
       teste:
         description: "sim = TODAS as mensagens vão só para o grupo de teste (segredo WA_GRUPO_TESTE)"
@@ -51,6 +51,7 @@ jobs:
       DRIVE_TOKEN: /tmp/segredos/sa.json
       PASTA_SLA: ${{ secrets.PASTA_SLA }}
       ACAR_MENCOES: ${{ secrets.ACAR_MENCOES }}
+      RECADO_JSON: ${{ github.event.inputs.modo == 'recado' && secrets.RECADO_JSON || '' }}
       WA_TELEFONE: ${{ secrets.WA_TELEFONE }}
       ALERTA_REMETENTE: ${{ secrets.ALERTA_REMETENTE }}
       ALERTA_SENHA: ${{ secrets.ALERTA_SENHA }}
@@ -190,7 +191,7 @@ jobs:
 
       - name: Ler a matriz do dia
         if: env.JA_ENVIOU != '1' && env.MODO != 'parear' && env.MODO != 'vigia'
-        run: python ${{ env.MODO == 'expedicao' && 'ler_expedicao.py' || (env.MODO == 'fechamento' && 'fechamento.py' || (env.MODO == 'senhas' && 'senhas.py' || (env.MODO == 'aviso' && 'aviso.py' || (env.MODO == 'plano' && 'plano.py' || (env.MODO == 'acareacao' && 'acareacao.py' || 'ler_matriz.py'))))) }}
+        run: python ${{ env.MODO == 'expedicao' && 'ler_expedicao.py' || (env.MODO == 'fechamento' && 'fechamento.py' || (env.MODO == 'senhas' && 'senhas.py' || (env.MODO == 'aviso' && 'aviso.py' || (env.MODO == 'plano' && 'plano.py' || (env.MODO == 'acareacao' && 'acareacao.py' || (env.MODO == 'recado' && 'recado.py' || 'ler_matriz.py')))))) }}
 
       - name: Nada de novo (pré-alerta sem caminhão novo desde a última checagem)
         if: env.JA_ENVIOU != '1' && hashFiles('sem_novidade.txt') != ''
