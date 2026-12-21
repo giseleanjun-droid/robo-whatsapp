@@ -51,7 +51,6 @@ jobs:
       DRIVE_TOKEN: /tmp/segredos/sa.json
       PASTA_SLA: ${{ secrets.PASTA_SLA }}
       ACAR_MENCOES: ${{ secrets.ACAR_MENCOES }}
-      MANAGE_SESSAO: /tmp/segredos/MANAGE.json
       WA_TELEFONE: ${{ secrets.WA_TELEFONE }}
       ALERTA_REMETENTE: ${{ secrets.ALERTA_REMETENTE }}
       ALERTA_SENHA: ${{ secrets.ALERTA_SENHA }}
@@ -153,11 +152,9 @@ jobs:
         if: env.JA_ENVIOU != '1'
         env:
           SA_JSON: ${{ secrets.DRIVE_TOKEN_JSON }}
-          MANAGE_JSON: ${{ secrets.MANAGE_JSON }}
         run: |
           mkdir -p /tmp/segredos
           printf '%s' "$SA_JSON" > /tmp/segredos/sa.json
-          printf '%s' "$MANAGE_JSON" > /tmp/segredos/MANAGE.json   # acareações: status do pacote no Express
           chmod 600 /tmp/segredos/*
           test -s /tmp/segredos/sa.json || { echo "Segredo DRIVE_TOKEN_JSON vazio"; exit 1; }
 
