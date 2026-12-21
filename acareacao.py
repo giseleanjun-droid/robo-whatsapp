@@ -95,7 +95,8 @@ def main():
 
     texto = montar(linhas, dt.datetime.now(FUSO))
     out = [{"base": GRUPO_BASE, "uf": GRUPO_BASE[:2], "grupo": str(linha.get(cg, "") or "").strip(),
-            "link": str(linha.get(cl, "") or "").strip(), "texto": texto}]
+            "link": str(linha.get(cl, "") or "").strip(), "texto": texto,
+            "mencoes": os.environ.get("ACAR_MENCOES", "").replace(",", " ").split()}]   # segredo: Amanda e Mikaelle
     (AQUI / "mensagens.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     print(f"acareações em processamento ({' '.join(UFS)}): {len(linhas)} -> grupo {out[0]['grupo'] or out[0]['link'] or '?'}")
 

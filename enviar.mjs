@@ -162,7 +162,19 @@ async function main() {
       await sock.presenceSubscribe(jid).catch(() => {});
       await sock.sendPresenceUpdate("composing", jid).catch(() => {});
       await espera(1500 + Math.random() * 2000);
-      await sock.sendMessage(jid, { text: it.texto });
+      // 21/12: marcar pessoas (it.mencoes = números). Resolve o jid no WhatsApp (com e sem o 9 do celular).
+      const mencoes = [];
+      for (const n of it.mencoes || []) {
+        const d = String(n).replace(/\D/g, "");
+        const tent = [d, d.length === 12 ? d.slice(0, 4) + "9" + d.slice(4) : d.length === 13 ? d.slice(0, 4) + d.slice(5) : null].filter(Boolean);
+        for (const t of tent) {
+          const r = await sock.onWhatsApp(t).catch(() => []);
+          if (r?.[0]?.exists) { mencoes.push(r[0].jid); break; }
+        }
+      }
+      const texto = mencoes.length ? mencoes.map((j) => "@" + j.split("@")[0]).join(" ") + "\n" + it.texto : it.texto;
+      await sock.sendMessage(jid, mencoes.length ? { text: texto, mentions: mencoes } : { text: texto });
+      if ((it.mencoes || []).length) log(it.base, `marcados: ${mencoes.length} de ${it.mencoes.length}`);
       // fechamento do mês: o PDF da base logo depois da mensagem
       if (it.pdf && fs.existsSync(it.pdf)) {
         await espera(2500 + Math.random() * 2000);

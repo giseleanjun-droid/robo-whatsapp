@@ -50,6 +50,7 @@ jobs:
       TURNO: ${{ github.event.inputs.turno || '' }}
       DRIVE_TOKEN: /tmp/segredos/sa.json
       PASTA_SLA: ${{ secrets.PASTA_SLA }}
+      ACAR_MENCOES: ${{ secrets.ACAR_MENCOES }}
       WA_TELEFONE: ${{ secrets.WA_TELEFONE }}
       ALERTA_REMETENTE: ${{ secrets.ALERTA_REMETENTE }}
       ALERTA_SENHA: ${{ secrets.ALERTA_SENHA }}
