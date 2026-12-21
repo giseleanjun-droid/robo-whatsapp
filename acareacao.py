@@ -64,7 +64,7 @@ def montar(linhas, agora):
             n += 1
     if len(linhas) > n:
         t += f"\n_+ {len(linhas) - n} acareações (veja no SRM: Tratamento de Acareação, status Processamento)_\n"
-    t += "\n👉 Favor analisar e finalizar no SRM."
+    t += "\n👉 Favor analisar e finalizar no Express."
     return t
 
 
