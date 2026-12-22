@@ -621,9 +621,12 @@ async function main() {
         if (mapa.has(jid) || jid === jidAdmin) log(`msg sem texto em ${mapa.get(jid) || "canal"}: ${m.messageStubType ? "stub " + m.messageStubType + " " + (m.messageStubParameters || []).join(" ") : Object.keys(m.message || {}).join(",") || "vazia"}`);
         continue;
       }
+      // 21/12: se o login do Express estiver vencido, o pedido volta para a fila COM o contexto (voto da enquete e
+      // pergunta 1/2 em aberto). Antes ele voltava sem, e era ignorado quando o login era renovado.
+      const chave = chaveAguardo(jid, m), ctx = { aguardo: st.aguardo?.[chave], perguntas: { ...st.perguntas } };
       try {
         if (m.key.fromMe && (eu.has(jidNormalizedUser(jid)) || (jidAdmin && jid === jidAdmin))) {
-          if (erroSessao) continue;
+          if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; }   // comando da Gisele também espera o login
           const foi = await comandoMeu(texto, m, jid);
           // modo teste: no grupo do robô, o que não é ok/nao vale como pedido de base (TESTE_BASE)
           // no grupo do robô, o que não é comando de virada vale como pedido de TESTE (fingindo ser a TESTE_BASE)
@@ -634,7 +637,13 @@ async function main() {
         else continue;
         feitos++;
       } catch (e) {
-        if (e instanceof SessaoExpirada) { erroSessao = e; st.fila.push({ m, ts: agora() }); continue; }
+        if (e instanceof SessaoExpirada) {
+          erroSessao = e; st.fila.push({ m, ts: agora() });
+          if (ctx.aguardo) (st.aguardo ??= {})[chave] = { ...ctx.aguardo, ts: agora() };
+          for (const [k, p] of Object.entries(ctx.perguntas)) st.perguntas[k] ??= p;
+          log(`login do Express vencido: pedido guardado na fila (${mapa.get(jid) || "canal"})`);
+          continue;
+        }
         log("erro ao atender:", e.message);
         await paraMim(`⚠️ Não consegui concluir o comando "${texto.slice(0, 40)}": ${e.message}`).catch(() => {});
       }
