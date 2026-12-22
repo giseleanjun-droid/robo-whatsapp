@@ -374,6 +374,9 @@ async function executarVirada(id, outra) {
 
 // ---------------------------------------------------------------- enquete do "Robô" (Gisele, 19/12)
 const OPCOES = ["🏷️ 1. Gerar nova etiqueta", "🏷️ 2. Correção de etiqueta com erro de malha para nova base", "🔑 3. Gerar novo código de devolução"];
+// 22/12: a Gisele também pode responder 1/2 no grupo da base. Só vale EM CIMA da pergunta do robô (um "1" solto
+// dela numa conversa normal não pode virar etiqueta).
+const minhaResposta = (jid, m, texto) => m.key.fromMe && /^\s*[12]\s*$/.test(texto) && st.perguntas[citado(m)?.stanzaId]?.jid === jid;
 const chaveAguardo = (jid, m) => `${jid}|${jidNormalizedUser(m.key.participant || m.key.remoteJid || "")}`;
 
 async function enquete(base, jid, m) {
@@ -633,7 +636,7 @@ async function main() {
           if (!foi && jid === jidAdmin) { log("msg no grupo do robô -> pedido de teste"); await pedidoDaBase(TESTE_BASE, jid, m, texto); }
           else log(foi ? "msg no canal: comando de virada" : "msg no canal: não é comando");
         }
-        else if ((!m.key.fromMe || TESTE || RX_ETQ.test(texto) || RX_DEV.test(texto) || RX_NOME.test(texto) || st.aguardo?.[chaveAguardo(jid, m)]) && mapa.has(jid)) { if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; } log(`msg no grupo ${mapa.get(jid)}`); await pedidoDaBase(mapa.get(jid), jid, m, texto); }
+        else if ((!m.key.fromMe || TESTE || RX_ETQ.test(texto) || RX_DEV.test(texto) || RX_NOME.test(texto) || st.aguardo?.[chaveAguardo(jid, m)] || minhaResposta(jid, m, texto)) && mapa.has(jid)) { if (erroSessao) { st.fila.push({ m, ts: agora() }); continue; } log(`msg no grupo ${mapa.get(jid)}`); await pedidoDaBase(mapa.get(jid), jid, m, texto); }
         else continue;
         feitos++;
       } catch (e) {
