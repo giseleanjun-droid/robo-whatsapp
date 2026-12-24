@@ -592,7 +592,7 @@ async function main() {
                              .sort((a, b) => Number(a.messageTimestamp) - Number(b.messageTimestamp));
   // fica CONECTADO ouvindo os grupos por ATEND_MINUTOS (o agendador do GitHub atrasa horas; ao terminar,
   // o workflow chama a próxima rodada). Sem ATEND_MINUTOS: uma passada só, como antes.
-  const fim = agora() + Number(process.env.ATEND_MINUTOS || 0) * 60e3;
+  let fim = agora() + Number(process.env.ATEND_MINUTOS || 0) * 60e3;
   let ultimoGravar = agora();
   for (let volta = 0; ; volta++) {
     const msgs = volta === 0 ? [...fila.map((f) => f.m), ...lote(recebidas.splice(0))] : lote(recebidas.splice(0));
@@ -642,6 +642,9 @@ async function main() {
       } catch (e) {
         if (e instanceof SessaoExpirada) {
           erroSessao = e; st.fila.push({ m, ts: agora() });
+          // 24/12: o login novo só é lido no começo da rodada. Com ele vencido, encerra em 5 min (e não em 55) para a
+          // próxima rodada já pegar o login renovado e atender a fila.
+          fim = Math.min(fim, agora() + 5 * 60e3);
           if (ctx.aguardo) (st.aguardo ??= {})[chave] = { ...ctx.aguardo, ts: agora() };
           for (const [k, p] of Object.entries(ctx.perguntas)) st.perguntas[k] ??= p;
           log(`login do Express vencido: pedido guardado na fila (${mapa.get(jid) || "canal"})`);
