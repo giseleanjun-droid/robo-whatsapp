@@ -63,6 +63,31 @@ function lerToken() {
   for (const o of e.origins || []) for (const i of o.localStorage || []) if (i.name === "vue_admin_template_token-management" && i.value) return i.value;
   throw new SessaoExpirada("token do Express não encontrado");
 }
+// 24/12: aviso de login a vencer (2 h e 30 min antes). O e-mail sai por outro workflow, que confere o login de novo.
+function venceLogin() {
+  try { return JSON.parse(Buffer.from(lerToken().split(".")[1], "base64url").toString()).exp * 1000; } catch { return 0; }
+}
+export function faixaLogin(vence, ja, t = Date.now()) {   // qual aviso falta mandar para este login (null = nenhum)
+  const min = (vence - t) / 60e3, feito = ja?.vence === vence ? ja.faixas : [];
+  if (!vence || min <= 0 || min > 122) return null;
+  const f = min <= 32 ? "30min" : "2h";
+  return feito.includes(f) ? null : f;
+}
+async function emailLogin(faixa) {
+  const r = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/actions/workflows/login_aviso.yml/dispatches`, {
+    method: "POST", headers: { authorization: `Bearer ${process.env.GH_TOKEN}`, accept: "application/vnd.github+json" },
+    body: JSON.stringify({ ref: process.env.GITHUB_REF_NAME || "main", inputs: { faixa } }) });
+  log(`aviso de login (${faixa}): ${r.ok ? "chamado" : "falhou " + r.status}`);
+}
+async function avisarLogin() {
+  if (TESTE || !process.env.GH_TOKEN) return;
+  const vence = venceLogin(), f = faixaLogin(vence, st.avisoLogin);
+  if (!f) return;
+  st.avisoLogin = { vence, faixas: [...(st.avisoLogin?.vence === vence ? st.avisoLogin.faixas : []), f] };
+  gravarEstado();
+  await emailLogin(f).catch((e) => log("aviso de login:", e.message));
+  await paraMim(`⏰ O login do SRM e do Express vence às *${dataBR(vence)}* (${f === "2h" ? "faltam 2 horas" : "faltam 30 minutos"}). Se já renovou, ignore.`).catch(() => {});
+}
 let TOKEN;
 async function ex(caminho, corpo, tentativas = 2) {
   TOKEN ??= lerToken();
@@ -595,6 +620,7 @@ async function main() {
   let fim = agora() + Number(process.env.ATEND_MINUTOS || 0) * 60e3;
   let ultimoGravar = agora();
   for (let volta = 0; ; volta++) {
+    await avisarLogin().catch((e) => log("aviso de login:", e.message));
     const msgs = volta === 0 ? [...fila.map((f) => f.m), ...lote(recebidas.splice(0))] : lote(recebidas.splice(0));
     if (!msgs.length) {
       if (agora() >= fim) { if (volta >= 3 || !fim) break; await espera(4000); continue; }
@@ -656,6 +682,7 @@ async function main() {
     }
     if (erroSessao && agora() - st.avisoSessao > 3 * 3600e3) {
       st.avisoSessao = agora();
+      await emailLogin("venceu").catch(() => {});
       await paraMim("⚠️ Atendimento dos grupos: a sessão do Express venceu. Faça o login (ENTRAR_SRM_E_EXPRESS) para eu responder os pedidos que estão na fila.").catch(() => {});
     }
     gravarEstado(); ultimoGravar = agora();
@@ -663,6 +690,7 @@ async function main() {
   }
   if (erroSessao && agora() - st.avisoSessao > 3 * 3600e3) {
     st.avisoSessao = agora();
+    await emailLogin("venceu").catch(() => {});
     await paraMim("⚠️ Atendimento dos grupos: a sessão do Express venceu. Faça o login (ENTRAR_SRM_E_EXPRESS) para eu responder os pedidos que estão na fila.").catch(() => {});
   }
   log(`FIM: ${feitos} mensagem(ns) tratada(s)${erroSessao ? " · sessão do Express vencida (fila: " + st.fila.length + ")" : ""}`);

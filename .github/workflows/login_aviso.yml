@@ -1,0 +1,36 @@
+name: Aviso de login a vencer
+
+# E-mail 2 h e 30 min antes de o login do Express/SRM vencer. Quem chama é o atendimento (atender.mjs).
+on:
+  workflow_dispatch:
+    inputs:
+      faixa:
+        description: "2h | 30min | venceu | teste"
+        default: "teste"
+
+permissions:
+  contents: read
+
+jobs:
+  avisar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TZ: America/Sao_Paulo
+      FAIXA: ${{ github.event.inputs.faixa }}
+      MANAGE_SESSAO: /tmp/segredos/MANAGE.json
+    steps:
+      - uses: actions/checkout@v4
+      - name: Avisar
+        env:
+          MANAGE_JSON: ${{ secrets.MANAGE_JSON }}
+          ALERTA_REMETENTE: ${{ secrets.ALERTA_REMETENTE }}
+          ALERTA_SENHA: ${{ secrets.ALERTA_SENHA }}
+          ALERTA_PARA: ${{ secrets.ALERTA_PARA }}
+        run: |
+          mkdir -p /tmp/segredos && printf '%s' "$MANAGE_JSON" > /tmp/segredos/MANAGE.json && chmod 600 /tmp/segredos/MANAGE.json
+          python -c "import requests" 2>/dev/null || pip install --quiet requests
+          python login_aviso.py
+      - name: Apagar segredos
+        if: always()
+        run: rm -rf /tmp/segredos

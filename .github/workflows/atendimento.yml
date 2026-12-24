@@ -130,6 +130,7 @@ jobs:
         if: env.PARAR != '1' && env.MODO != 'parear'
         env:
           WA_CHAVE: ${{ secrets.WA_CHAVE }}
+          GH_TOKEN: ${{ github.token }}   # para chamar o aviso de login (login_aviso.yml)
         run: |
           test -s /tmp/segredos/MANAGE.json || echo "AVISO: segredo MANAGE_JSON vazio (sem Express o robô só deixa os pedidos na fila)"
           [ -f atend_estado.enc ] && openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:WA_CHAVE -in atend_estado.enc -out atend_estado.json || true
