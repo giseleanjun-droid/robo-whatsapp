@@ -29,14 +29,8 @@ IDADE = [("até 24h", "inventoryLe24hCount", "#10B981"), ("24–48h", "inventory
          ("3–7 dias", "inventory3To7dCount", "#EF4444"), ("+7 dias", "inventoryGt7dCount", "#7F1D1D")]
 
 
-def fonte(tam, negrito=False):
-    for p in (("segoeuib.ttf" if negrito else "segoeui.ttf"), f"/usr/share/fonts/truetype/dejavu/DejaVuSans{'-Bold' if negrito else ''}.ttf",
-              f"/usr/share/fonts/truetype/liberation/LiberationSans-{'Bold' if negrito else 'Regular'}.ttf"):
-        try:
-            return ImageFont.truetype(p, tam)
-        except OSError:
-            continue
-    raise SystemExit("nenhuma fonte encontrada")
+def fonte(tam, negrito=False):   # fonte livre guardada no repositório: a imagem sai igual no notebook e na nuvem
+    return ImageFont.truetype(str(Path(__file__).resolve().parent / "fontes" / f"DejaVuSansCondensed{'-Bold' if negrito else ''}.ttf"), tam)
 
 
 def num(v):
@@ -129,7 +123,7 @@ def resumo(dados, fifo, destino):
     d.rectangle((0, 0, L, 120), fill=AZUL)
     d.text((M, 22), "HUBs da Regional Centro-Oeste", font=fonte(40, True), fill="white")
     d.text((M, 76), f"Estoque do sistema: {hora_sistema(dados)}  ·  Chegando: {fifo['gerado'][:5]} {fifo['gerado'][11:]}", font=fonte(23), fill="#BFDBFE")
-    cols = [("HUB", M + 14, "la"), ("Recebido", 330, "ra"), ("Expedido", 465, "ra"), ("Estoque", 600, "ra"), ("+48h", 770, "ra"), ("T. médio", 895, "ra"), ("Chegando", L - M - 14, "ra")]
+    cols = [("HUB", M + 14, "la"), ("Recebido", 310, "ra"), ("Expedido", 440, "ra"), ("Estoque", 562, "ra"), ("+48h", 758, "ra"), ("T. médio", 882, "ra"), ("Chegando", L - M - 14, "ra")]
     y = 150
     d.rectangle((M, y, L - M, y + 56), fill="#E0E7FF")
     for r, x, a in cols:
@@ -185,7 +179,7 @@ def desenhar(uf, dados, fifo, destino):
             d.rounded_rectangle((x, yy, x + lc, yy + 112), 14, fill="white", outline=LINHA, width=2)
             t(x + 20, yy + 14, rot, 23, CINZA)
             if rot == "Expedido hoje":
-                t(x + lc - 16, yy + 16, f"ontem ≈ {num(ontem(fifo, hub))}", 19, CINZA, anc="ra")
+                t(x + lc - 16, yy + 66, f"ontem ≈ {num(ontem(fifo, hub))}", 18, CINZA, anc="ra")
             t(x + 20, yy + 48, val, 40, cor, True)
         y += 275
         t(M, y, "Idade do estoque", 26, TXT, True)
@@ -236,9 +230,9 @@ def desenhar(uf, dados, fifo, destino):
     for r in lin:
         if r["uf"] == uf and r["base"] != "SEM BASE":
             onde[r["hub"]] = onde.get(r["hub"], 0) + r["total"]
-    t(M, y + 36, "Onde estão: " + " · ".join(f"{k} {num(v)}" for k, v in sorted(onde.items(), key=lambda z: -z[1])[:5]) + "   |   Ordem: mais urgentes primeiro", 20, CINZA)
+    t(M, y + 36, "Onde estão: " + " · ".join(f"{k} {num(v)}" for k, v in sorted(onde.items(), key=lambda z: -z[1])[:5]) + "  |  Ordem: mais urgentes primeiro", 19, CINZA)
     y += 76
-    cols = [("Base", M + 14, "la"), ("No HUB", 390, "ra"), ("Vencidos", 525, "ra"), ("Vence hoje", 670, "ra"), ("+24h", 780, "ra"), ("+48h", 890, "ra"), ("Mais antigo", L - M - 14, "ra")]
+    cols = [("Base", M + 14, "la"), ("No HUB", 350, "ra"), ("Vencidos", 485, "ra"), ("Vence hoje", 635, "ra"), ("+24h", 745, "ra"), ("+48h", 855, "ra"), ("Mais antigo", L - M - 14, "ra")]
     d.rectangle((M, y, L - M, y + 46), fill="#E0E7FF")
     for rot, x, a in cols:
         t(x, y + 11, rot, 21, AZUL, True, a)
