@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       modo:
-        description: "enviar | evolucao (evolução do dia: turno = 14h18_30-11) | fechamento (turno = AAAA-MM) | senhas (aviso de login no grupo de teste) | aviso (aviso avulso por base: aba 📲 MENSAGENS da planilha 'Devolução de pacotes - bases') | expedicao (expedição do GO-74 por bairro) | plano (10h33: lembrete do plano de ação do dia no grupo de cada base, turno = AAAA-MM-DD) | acareacao (acareações em processamento no grupo DF-71; vai sozinho depois da evolução da tarde, rodada 14h08) | recado (recado avulso do segredo RECADO_JSON, por estado) | grupos (só confere os grupos, não envia) | vigia (só testa a conexão) | parear (conectar o WhatsApp)"
+        description: "enviar | evolucao (evolução do dia: turno = 14h18_30-11) | fechamento (turno = AAAA-MM) | senhas (aviso de login no grupo de teste) | aviso (aviso avulso por base: aba 📲 MENSAGENS da planilha 'Devolução de pacotes - bases') | expedicao (expedição do GO-74 por bairro) | plano (10h33: lembrete do plano de ação do dia no grupo de cada base, turno = AAAA-MM-DD) | acareacao (acareações em processamento no grupo DF-71; vai sozinho depois da evolução da tarde, rodada 14h08) | recado (recado avulso do segredo RECADO_JSON, por estado) | hub (imagens do HUB por estado no grupo do segredo HUB_GRUPO, turno = AAAA-MM-DD-HHhMM) | grupos (só confere os grupos, não envia) | vigia (só testa a conexão) | parear (conectar o WhatsApp)"
         default: "enviar"
       teste:
         description: "sim = TODAS as mensagens vão só para o grupo de teste (segredo WA_GRUPO_TESTE)"
@@ -52,6 +52,9 @@ jobs:
       PASTA_SLA: ${{ secrets.PASTA_SLA }}
       ACAR_MENCOES: ${{ secrets.ACAR_MENCOES }}
       RECADO_JSON: ${{ github.event.inputs.modo == 'recado' && secrets.RECADO_JSON || '' }}
+      HUB_GRUPO: ${{ github.event.inputs.modo == 'hub' && secrets.HUB_GRUPO || '' }}
+      PAUSA_MIN: ${{ github.event.inputs.modo == 'hub' && '2' || '' }}
+      PAUSA_MAX: ${{ github.event.inputs.modo == 'hub' && '4' || '' }}
       WA_TELEFONE: ${{ secrets.WA_TELEFONE }}
       ALERTA_REMETENTE: ${{ secrets.ALERTA_REMETENTE }}
       ALERTA_SENHA: ${{ secrets.ALERTA_SENHA }}
@@ -107,10 +110,10 @@ jobs:
 
       - name: Conferir marca do fechamento do mês / do aviso de login
         id: marcaf
-        if: github.event.inputs.automatico == 'sim' && (env.MODO == 'fechamento' || env.MODO == 'senhas' || env.MODO == 'plano')
+        if: github.event.inputs.automatico == 'sim' && (env.MODO == 'fechamento' || env.MODO == 'senhas' || env.MODO == 'plano' || env.MODO == 'hub')
         uses: actions/cache/restore@v4
         with:
-          path: ${{ env.MODO == 'fechamento' && 'fech.txt' || (env.MODO == 'plano' && 'plano.txt' || 'senha.txt') }}
+          path: ${{ env.MODO == 'fechamento' && 'fech.txt' || (env.MODO == 'plano' && 'plano.txt' || (env.MODO == 'hub' && 'hub.txt' || 'senha.txt')) }}
           key: wa-${{ env.MODO }}-${{ github.event.inputs.turno }}
           lookup-only: true
 
@@ -191,7 +194,7 @@ jobs:
 
       - name: Ler a matriz do dia
         if: env.JA_ENVIOU != '1' && env.MODO != 'parear' && env.MODO != 'vigia'
-        run: python ${{ env.MODO == 'expedicao' && 'ler_expedicao.py' || (env.MODO == 'fechamento' && 'fechamento.py' || (env.MODO == 'senhas' && 'senhas.py' || (env.MODO == 'aviso' && 'aviso.py' || (env.MODO == 'plano' && 'plano.py' || (env.MODO == 'acareacao' && 'acareacao.py' || (env.MODO == 'recado' && 'recado.py' || 'ler_matriz.py')))))) }}
+        run: python ${{ env.MODO == 'expedicao' && 'ler_expedicao.py' || (env.MODO == 'fechamento' && 'fechamento.py' || (env.MODO == 'senhas' && 'senhas.py' || (env.MODO == 'aviso' && 'aviso.py' || (env.MODO == 'plano' && 'plano.py' || (env.MODO == 'acareacao' && 'acareacao.py' || (env.MODO == 'recado' && 'recado.py' || (env.MODO == 'hub' && 'hub_imagem.py' || 'ler_matriz.py'))))))) }}
 
       - name: Nada de novo (pré-alerta sem caminhão novo desde a última checagem)
         if: env.JA_ENVIOU != '1' && hashFiles('sem_novidade.txt') != ''
@@ -233,10 +236,10 @@ jobs:
           key: wa-evol-${{ github.event.inputs.turno }}
 
       - name: Salvar marca do fechamento do mês / do aviso de login
-        if: always() && env.JA_ENVIOU != '1' && (hashFiles('fech.txt') != '' || hashFiles('senha.txt') != '' || hashFiles('plano.txt') != '')
+        if: always() && env.JA_ENVIOU != '1' && (hashFiles('fech.txt') != '' || hashFiles('senha.txt') != '' || hashFiles('plano.txt') != '' || hashFiles('hub.txt') != '')
         uses: actions/cache/save@v4
         with:
-          path: ${{ env.MODO == 'fechamento' && 'fech.txt' || (env.MODO == 'plano' && 'plano.txt' || 'senha.txt') }}
+          path: ${{ env.MODO == 'fechamento' && 'fech.txt' || (env.MODO == 'plano' && 'plano.txt' || (env.MODO == 'hub' && 'hub.txt' || 'senha.txt')) }}
           key: wa-${{ env.MODO }}-${{ github.event.inputs.turno }}
 
       - name: Salvar marca do último pré-alerta enviado (evita reenviar o mesmo lote)
@@ -277,4 +280,4 @@ jobs:
 
       - name: Apagar segredos e dados
         if: env.JA_ENVIOU != '1' && (always())
-        run: rm -rf /tmp/segredos auth codigo.txt aviso.txt mensagens.json resultado.json motivo.txt exped.txt evol.txt fech.txt senha.txt fech.html pdf sem_novidade.txt agora_marca.txt agora_anterior.txt plano.txt
+        run: rm -rf /tmp/segredos auth codigo.txt aviso.txt mensagens.json resultado.json motivo.txt exped.txt evol.txt fech.txt senha.txt fech.html pdf sem_novidade.txt agora_marca.txt agora_anterior.txt plano.txt hub.txt hub_img

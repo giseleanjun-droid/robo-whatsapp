@@ -155,6 +155,7 @@ async function main() {
   const itens = JSON.parse(fs.readFileSync("mensagens.json", "utf-8"));
   log(`grupos na conta: ${total} · bases na matriz: ${itens.length}${GRUPO_TESTE ? " · MODO TESTE (tudo no grupo de teste)" : ""}`);
 
+  if (MODO === "hub") log("grupo final encontrado:", porNome.has(norm(process.env.HUB_GRUPO)) ? "sim" : "NÃO");
   // 21/12: a conexão caiu no meio da evolução das 18h08 e as 50 bases seguintes falharam. Agora reconecta e continua.
   let quedas = 0;
   const garantirConexao = async () => {
@@ -198,6 +199,7 @@ async function main() {
       const texto = mencoes.length ? mencoes.map((j) => "@" + j.split("@")[0]).join(" ") + "\n" + it.texto : it.texto;
       // it.enquete = {nome, opcoes, varias}: manda a enquete (varias = pode marcar mais de uma opção) no lugar do texto
       if (it.enquete) await sock.sendMessage(jid, { poll: { name: it.enquete.nome, values: it.enquete.opcoes, selectableCount: it.enquete.varias ? 0 : 1 } });
+      else if (it.imagem) await sock.sendMessage(jid, { image: fs.readFileSync(it.imagem), caption: it.texto });   // 24/12: imagens do HUB
       else await sock.sendMessage(jid, mencoes.length ? { text: texto, mentions: mencoes } : { text: texto });
       if ((it.mencoes || []).length) log(it.base, `marcados: ${mencoes.length} de ${it.mencoes.length}`);
       // fechamento do mês: o PDF da base logo depois da mensagem
@@ -235,6 +237,7 @@ async function main() {
   if (MODO === "fechamento" && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync("fech.txt", new Date().toISOString());
   if (MODO === "senhas" && env > 0) fs.writeFileSync("senha.txt", new Date().toISOString());
   if (MODO === "plano" && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync("plano.txt", new Date().toISOString());
+  if (MODO === "hub" && !GRUPO_TESTE && env > 0) fs.writeFileSync("hub.txt", new Date().toISOString());   // imagens do HUB: trava por horário
   // aviso de devolução: trava por dia (o automático das 08:30 não repete o que já foi mandado no dia)
   if (MODO === "aviso" && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync("aviso.txt", new Date().toISOString());
   log(`FIM: ${env} enviadas · ${resultado.length - env} não enviadas`);

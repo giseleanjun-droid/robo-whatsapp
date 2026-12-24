@@ -4,3 +4,4 @@ openpyxl>=3.1
 requests>=2.32
 google-api-python-client>=2.130
 google-auth>=2.30
+pillow>=10
