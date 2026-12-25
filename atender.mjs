@@ -14,6 +14,13 @@
 //        ok 7 GO-W-D050  -> vira para essa base
 //        nao 7           -> recusa (avisa o grupo)
 //
+//  • AJ + opção 4 da enquete (ou "Robô, produto AJ…") -> diz qual é o produto do pedido (25/12).
+//
+// 25/12 (Gisele): "Atualizar o ponto" (Express > Consulta de pedidos > Mais operações). O Express recalcula a base sozinho.
+//  • DF e MT-W-D004: lá não dá para escolher a base, então o robô só atualiza o ponto (sem pedir ok) e manda a etiqueta.
+//  • GO: tenta atualizar o ponto primeiro; se a base continuar errada, segue a virada com o ok dela.
+//  Tudo isso só vale com ATEND_ATUALIZA = sim (variável do repositório), ligada depois do teste com um pacote real.
+//
 // Aprovações e avisos vão para o grupo "Robô Suporte Bases GO" (criado por ela em 19/12); só vale o que sai do número dela.
 // Nada muda no Express sem o "ok" dela, exceto o código de devolução (aprovado por ela em 19/12).
 // Log PÚBLICO (repositório público): só contagens e códigos de base. Nada de nomes, AJs ou textos.
@@ -34,7 +41,10 @@ const TESTE = (process.env.GRUPO_TESTE || "").trim();           // link/nome do 
 const GRUPO_ADMIN = (process.env.ATEND_GRUPO_ADMIN || "Robô Suporte Bases GO").trim();   // canal Gisele <-> robô (aprovações e avisos)
 const TESTE_BASE = (process.env.TESTE_BASE || "GO-W-D041").trim().toUpperCase();
 const JANELA_H = 6;                  // mensagens mais velhas que isso são ignoradas
-const MAX_AJ = 30;                  // por pedido
+const MAX_AJ = 100;                 // por pedido (a consulta do Express traz 100 por página)
+const MAX_PROD = 30;                // produto: é uma consulta por AJ, então o limite é menor
+const ATUALIZA = (process.env.ATEND_ATUALIZA || "").trim().toLowerCase() === "sim";
+const soAtualiza = (base) => ATUALIZA && !String(base).startsWith("GO-");   // DF e MT: não dá para escolher a base
 const EXPRESS = "https://newmanage.anjunexpress.com";
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 const norm = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toUpperCase();
@@ -89,11 +99,11 @@ async function avisarLogin() {
   await paraMim(`⏰ O login do SRM e do Express vence às *${dataBR(vence)}* (${f === "2h" ? "faltam 2 horas" : "faltam 30 minutos"}). Se já renovou, ignore.`).catch(() => {});
 }
 let TOKEN;
-async function ex(caminho, corpo, tentativas = 2) {
+async function ex(caminho, corpo, tentativas = 2, metodo = "POST") {
   TOKEN ??= lerToken();
   for (let t = 1; ; t++) {
     const r = await fetch(EXPRESS + caminho, {
-      method: "POST", body: JSON.stringify(corpo ?? {}),
+      method: metodo, body: metodo === "GET" ? undefined : JSON.stringify(corpo ?? {}),
       headers: { token: TOKEN, "content-type": "application/json", accept: "application/json, text/plain, */*", "accept-language": "pu",
                  origin: "https://manage.anjunexpress.com", referer: "https://manage.anjunexpress.com/" },
     });
@@ -126,11 +136,18 @@ async function bases() {   // nome -> {site, canal} (árvore da tela "Alterar po
   return arvore;
 }
 
-async function faixas() {   // faixas de CEP de entrega das bases de GO (Gestão de pontos), guardadas por 3 dias
-  if (st.faixas && agora() - st.faixasEm < 3 * 86400e3) return st.faixas;
+function ufDoCep(c) {   // estado pelo CEP; só GO, DF e MT têm grupo atendido
+  const n = Number(c);
+  if ((n >= 70000000 && n <= 72799999) || (n >= 73000000 && n <= 73699999)) return "DF";
+  if (n >= 78000000 && n <= 78899999) return "MT";
+  return "GO";
+}
+async function faixas(uf = UF) {   // faixas de CEP de entrega das bases do estado (Gestão de pontos), guardadas por 3 dias
+  const g = uf === UF ? { lista: st.faixas, em: st.faixasEm } : st.faixasUF?.[uf];
+  if (g?.lista && agora() - g.em < 3 * 86400e3) return g.lista;
   const lista = [];
   for (const [nome, { site }] of await bases()) {
-    if (!nome.startsWith(UF + "-W-")) continue;
+    if (!nome.startsWith(uf + "-W-")) continue;
     for (let pg = 1; pg < 10; pg++) {
       const d = await ex("/admin/site/zipcode/page", { pageNumber: pg, pageSize: 500, params: { siteId: site.id } });
       for (const r of d?.records || []) {
@@ -141,13 +158,14 @@ async function faixas() {   // faixas de CEP de entrega das bases de GO (Gestão
       if (pg * 500 >= (d?.total || 0)) break;
     }
   }
-  if (lista.length) { st.faixas = lista; st.faixasEm = agora(); }
-  log(`faixas de CEP de ${UF}: ${lista.length}`);
-  return st.faixas || [];
+  log(`faixas de CEP de ${uf}: ${lista.length}`);
+  if (!lista.length) return g?.lista || [];
+  if (uf === UF) { st.faixas = lista; st.faixasEm = agora(); } else (st.faixasUF ??= {})[uf] = { lista, em: agora() };
+  return lista;
 }
 async function baseDoCep(cep) {
   const c = String(cep || "").replace(/\D/g, "").padStart(8, "0");
-  const f = (await faixas()).find(([a, b]) => c >= a && c <= b);
+  const f = (await faixas(ATUALIZA ? ufDoCep(c) : UF)).find(([a, b]) => c >= a && c <= b);
   return f ? { base: f[2], cidade: f[3] } : null;
 }
 
@@ -183,6 +201,7 @@ const RX_AJ = /\bAJ(?:GP)?\s?\d{12,18}\b/gi;   // AJ normal e AJGP (grande porte
 const RX_DEV = /c[oó]d(igo|\.)?\s*(de\s*)?devolu|c[oó]d(igo)?\s*dev\b|codigo\s*de\s*retorno|c[oó]digo\s*para\s*devolver/i;
 const RX_VIRA = /\bvira(r|da|gem|m)?\b|\bvirem\b|transferi|outra base|base errada|\bcep\b|\bmalha\b|endere[cç]o errado|(mudar|trocar|alterar)\s+(de\s+|a\s+|o\s+)?(base|ponto)/i;
 const RX_ETQ = /etiqueta|reimpress|reimprim/i;
+const RX_PROD = /\bprodutos?\b/i;
 const RX_NOME = /(^|[^\p{L}])rob[oô]([^\p{L}]|$)/iu;   // o nome dele: "Robô" (opcional; ajuda quando o pedido não é claro)
 const RX_DIRETO = /rasgad|ileg[ií]vel|apagad|danificad|molhad|borrad|sem etiqueta|n[aã]o (d[aá]|consigo|da pra|dá pra) (pra |para )?(ler|bipar|ver)|\bbaixa\b/i;
 const RX_BASE = /\b([A-Z]{2})\s*-?\s*W\s*-?\s*(D|MD|FQ|A)\s*-?\s*0*(\d{1,3})\b/i;
@@ -311,14 +330,70 @@ async function mandarEtiquetas(base, jid, ajs, quoted, titulo) {
   log(base, `etiquetas enviadas: ${ok.length} (sem etiqueta: ${falta.length}) · cadastro: ${Object.entries(porBase).map(([b, n]) => `${b}=${n}`).join(", ")}`);
 }
 
+// "Atualizar o ponto": manda só as AJs e o Express recalcula a base (é o mesmo pedido do botão laranja da tela).
+async function atualizarPonto(ajs) {   // -> { depois: Map, recusas: Map aj -> motivo }
+  const d = await ex("/order/logistics/order/rebuild/label", ajs, 1);
+  const recusas = new Map((d?.failList || []).map((f) => [String(f.waybillNumber || "").toUpperCase(), f.failReason || "recusado"]));
+  await espera(4000);
+  return { depois: await pedidos(ajs), recusas };
+}
+
+// DF e MT: confere o CEP; se o cadastro está errado (ou a base disse que está), atualiza o ponto e manda a etiqueta.
+async function corrigirPonto(base, jid, ajs, m, querVirar) {
+  const ped = await pedidos(ajs);
+  const naoAchei = ajs.filter((a) => !ped.has(a)), prontas = [], errados = [];
+  for (const aj of ajs) {
+    const r = ped.get(aj);
+    if (!r) continue;
+    const certa = (await baseDoCep(r.receiveZipcode))?.base || "", atual = r.preDeliverStationName || "";
+    if (querVirar || !atual || (certa && certa !== atual)) errados.push({ aj, atual, certa }); else prontas.push(aj);
+  }
+  if (naoAchei.length) await enviar(jid, { text: `⚠️ Não encontrei no Express: ${naoAchei.join(", ")}\nConfiram o número da AJ.` }, m);
+  if (prontas.length) await mandarEtiquetas(base, jid, prontas, m);
+  if (!errados.length) return;
+  const { depois, recusas } = await atualizarPonto(errados.map((i) => i.aj));
+  const mudou = [], igual = [];
+  for (const i of errados) {
+    i.nova = depois.get(i.aj)?.preDeliverStationName || "";
+    if (!recusas.has(i.aj) && i.nova && i.nova !== i.atual) mudou.push(i); else igual.push(i);
+  }
+  if (mudou.length) {
+    const fora = mudou.some((i) => !dentro(i.nova, base));
+    await mandarEtiquetas(base, jid, mudou.map((i) => i.aj), m,
+      `✅ *Ponto atualizado* · ${mudou.length} pacote${mudou.length > 1 ? "s" : ""}\n${mudou.map((i) => `• ${i.aj}: ${i.atual || "sem base"} → *${i.nova}*`).join("\n")}\n🏷️ Etiqueta${mudou.length > 1 ? "s" : ""} em anexo.` +
+      (fora ? `\n\n📍 O que não é da ${base}: coloquem a etiqueta nova e *coloquem para devolução* como pacote que não pertence à base.` : ""));
+  }
+  if (igual.length) await enviar(jid, { text: `⚠️ Tentei atualizar o ponto, mas a base não mudou:\n${igual.map((i) => `• ${i.aj}: ${i.atual || "sem base"}${recusas.has(i.aj) ? ` (${recusas.get(i.aj)})` : ""}`).join("\n")}\n\nA Gisele vai verificar.` }, m);
+  await paraMim(`🔄 *Atualizar ponto* · pedido do *${base}*\n${[...mudou.map((i) => `✅ ${i.aj}: ${i.atual || "?"} → ${i.nova}${i.certa && i.certa !== i.nova ? ` (pelo CEP seria ${i.certa})` : ""}`),
+    ...igual.map((i) => `⚠️ ${i.aj}: continua em ${i.atual || "?"}${i.certa && i.certa !== i.atual ? ` (pelo CEP seria ${i.certa})` : ""}${recusas.has(i.aj) ? ` · ${recusas.get(i.aj)}` : ""}`)].join("\n")}`);
+  log(base, `atualizar ponto: ${mudou.length} mudou, ${igual.length} não mudou · etiquetas diretas: ${prontas.length}`);
+}
+
+async function produtos(base, jid, ajs, m) {   // o que tem no pacote (só nome e quantidade; nada do destinatário)
+  const lista = ajs.slice(0, MAX_PROD), ped = await pedidos(lista), linhas = [];
+  for (const aj of lista) {
+    const r = ped.get(aj);
+    if (!r) { linhas.push(`• ${aj}: não encontrei no Express`); continue; }
+    const d = await ex(`/admin/orderWaybill/${r.id}`, null, 2, "GET");
+    const itens = (d?.orderItemList || []).filter((i) => i.name).map((i) => `${i.quantity || 1}x ${String(i.name).replace(/\s+/g, " ").trim().slice(0, 150)}`);
+    linhas.push(`• ${aj}: ${itens.length ? itens.slice(0, 8).join("; ") + (itens.length > 8 ? ` e mais ${itens.length - 8}` : "") : "o Express não informa o produto"}`);
+    await espera(400);
+  }
+  const resto = ajs.length - lista.length;
+  await enviar(jid, { text: `📦 *Produto do pedido*\n\n${linhas.join("\n")}${resto > 0 ? `\n\n⚠️ Consulto até ${MAX_PROD} por vez. Mandem as outras ${resto} em um novo pedido.` : ""}` }, m);
+  log(base, `produto informado: ${lista.length}`);
+}
+
 async function proporVirada(base, jid, ajs, m, texto, querVirar = false) {
   // Pedido de ETIQUETA (Gisele, 19/12): valida cada AJ pelo CEP (Gestão de pontos) contra a base que pediu.
   //  • cadastro já na base do CEP  -> manda a etiqueta (se a base do CEP não é a que pediu: + colocar para devolução).
   //  • cadastro em outra base       -> VIRADA para a base do CEP (aprovação da Gisele) e depois a etiqueta nova.
+  if (soAtualiza(base)) return corrigirPonto(base, jid, ajs, m, querVirar);
   const ped = await pedidos(ajs);
   const forcada = baseCitada(texto);
   const fmtCep = (c) => String(c).padStart(8, "0").replace(/(\d{5})(\d{3})/, "$1-$2");
-  const virar = [], prontas = [], naoAchei = [];
+  let virar = [];
+  const prontas = [], naoAchei = [];
   for (const aj of ajs) {
     const r = ped.get(aj);
     if (!r) { naoAchei.push(aj); continue; }
@@ -336,6 +411,24 @@ async function proporVirada(base, jid, ajs, m, texto, querVirar = false) {
     virar.push({ aj, cidade: r.receiveCity || "", cep: String(r.receiveZipcode || ""), atual, destino });
   }
   if (naoAchei.length) await enviar(jid, { text: `⚠️ Não encontrei no Express: ${naoAchei.join(", ")}\nConfiram o número da AJ.` }, m);
+  // GO: tenta "Atualizar o ponto" antes de pedir a virada (menos quando a própria mensagem já diz a base de destino)
+  if (ATUALIZA && virar.length && !forcada) {
+    try {
+      const { depois } = await atualizarPonto(virar.map((i) => i.aj));
+      const total = virar.length, certos = [];
+      virar = virar.filter((i) => {
+        const nova = depois.get(i.aj)?.preDeliverStationName || i.atual;
+        if (nova !== i.atual && (i.malha || nova === i.destino)) { certos.push(`${i.aj}: ${i.atual || "?"} → ${nova}`); prontas.push(i.aj); return false; }
+        i.atual = nova;
+        return true;
+      });
+      if (certos.length) await paraMim(`🔄 *Ponto atualizado* · pedido do *${base}*\n${certos.map((x) => "✅ " + x).join("\n")}`);
+      log(base, `atualizar ponto: ${certos.length} de ${total} resolvido(s) sem virada`);
+    } catch (e) {
+      if (e instanceof SessaoExpirada) throw e;
+      log("atualizar ponto:", e.message);   // segue para a virada
+    }
+  }
   if (prontas.length) await mandarEtiquetas(base, jid, prontas, m);
   if (!virar.length) return;
   const id = ++st.seq;
@@ -398,7 +491,7 @@ async function executarVirada(id, outra) {
 }
 
 // ---------------------------------------------------------------- enquete do "Robô" (Gisele, 19/12)
-const OPCOES = ["🏷️ 1. Gerar nova etiqueta", "🏷️ 2. Correção de etiqueta com erro de malha para nova base", "🔑 3. Gerar novo código de devolução"];
+const OPCOES = ["🏷️ 1. Gerar nova etiqueta", "🏷️ 2. Correção de etiqueta com erro de malha para nova base", "🔑 3. Gerar novo código de devolução", "📦 4. Produto do pedido"];
 // 22/12: a Gisele também pode responder 1/2 no grupo da base. Só vale EM CIMA da pergunta do robô (um "1" solto
 // dela numa conversa normal não pode virar etiqueta).
 const minhaResposta = (jid, m, texto) => m.key.fromMe && /^\s*[12]\s*$/.test(texto) && st.perguntas[citado(m)?.stanzaId]?.jid === jid;
@@ -445,7 +538,7 @@ async function votoEnquete(m) {
   st.aguardo ??= {};
   for (const [k, a] of Object.entries(st.aguardo)) if (agora() - a.ts > 2 * 3600e3) delete st.aguardo[k];
   st.aguardo[chaveAguardo(e.jid, m)] = { op, ts: agora() };
-  await enviar(e.jid, { text: op === 1 ? "🏷️ Certo! Me mande a(s) AJ que precisam de etiqueta nova (pode ser mais de uma)." :
+  await enviar(e.jid, { text: op === 4 ? "📦 Certo! Me mande a(s) AJ para eu dizer qual é o produto." : op === 1 ? "🏷️ Certo! Me mande a(s) AJ que precisam de etiqueta nova (pode ser mais de uma)." :
                                          "🏷️ Certo! Me mande a(s) AJ com erro de malha. Vou validar o CEP e preparar a correção para a nova base." }, orig);
   return true;
 }
@@ -464,7 +557,9 @@ async function pedidoDaBase(base, jid, m, texto) {
     return pedidoDaBase(base, jid, origem, `${texto} ${qtxt}`);
   }
   RX_AJ.lastIndex = 0;
-  const ajs = [...new Set((texto.match(RX_AJ) || []).map((a) => a.toUpperCase().replace(/\s/g, "")))].filter((a) => !/^AJ(GP)?\d{2}0{6,}/.test(a)).slice(0, MAX_AJ);   // AJ de exemplo (AJ2600000…) não conta
+  const todas = [...new Set((texto.match(RX_AJ) || []).map((a) => a.toUpperCase().replace(/\s/g, "")))].filter((a) => !/^AJ(GP)?\d{2}0{6,}/.test(a));   // AJ de exemplo (AJ2600000…) não conta
+  const ajs = todas.slice(0, MAX_AJ);
+  const avisarLimite = async () => { if (todas.length > MAX_AJ) await enviar(jid, { text: `⚠️ Atendo até ${MAX_AJ} AJs por vez. Vou fazer as primeiras ${MAX_AJ}; mandem as outras ${todas.length - MAX_AJ} em um novo pedido.` }, m); };
   const q = citado(m);
   const t = texto.trim();
   // resposta 1 / 2 à pergunta do robô
@@ -507,9 +602,13 @@ async function pedidoDaBase(base, jid, m, texto) {
   if (ag && agora() - ag.ts < 2 * 3600e3) {
     delete st.aguardo[chaveAguardo(jid, m)];
     log(base, `AJs depois da enquete (opção ${ag.op})`);
+    await avisarLimite();
+    if (ag.op === 4) return produtos(base, jid, ajs, m);
     return proporVirada(base, jid, ajs, m, t, ag.op === 2);
   }
   if (!RX_ETQ.test(t) && !RX_NOME.test(t)) { log(base, "AJ sem a palavra etiqueta: ignorado"); return; }   // "Robô, AJ…" vale como pedido de etiqueta
+  await avisarLimite();
+  if (RX_NOME.test(t) && RX_PROD.test(t) && !RX_ETQ.test(t)) return produtos(base, jid, ajs, m);   // "Robô, qual o produto da AJ…"
   if (RX_VIRA.test(t)) return proporVirada(base, jid, ajs, m, t, true);   // etiqueta + erro de CEP/virar: direto para a virada
   {
     if (RX_DIRETO.test(t)) return proporVirada(base, jid, ajs, m, t);
@@ -577,7 +676,7 @@ async function mapaJids() {
     if (jid && mapa.has(jid)) log(`grupo compartilhado: ${mapa.get(jid)} + ${base}`);
     if (jid) { mapa.set(jid, mapa.has(jid) ? `${mapa.get(jid)}/${base}` : base); st.jids[base] = jid; } else log(`NÃO ACHEI o grupo da ${base}`);
   }
-  log(`grupos de ${UF} atendidos: ${mapa.size} de ${Object.keys(grupos).length}`);
+  log(`grupos atendidos: ${mapa.size} de ${Object.keys(grupos).length}`);
   return mapa;
 }
 
@@ -701,6 +800,7 @@ async function main() {
 }
 
 export { pedidoDaBase, baseDoCep, pdfEtiquetas, baseCitada, RX_DEV, RX_VIRA, RX_ETQ, RX_DIRETO, st };
+export const _teste = { usarSock: (x) => { sock = x; }, produtos, atualizarPonto, votoEnquete, OPCOES, ufDoCep };
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop())) main().then((c) => process.exit(c)).catch((e) => {
   log("ERRO:", e.message);
   try { gravarEstado(); } catch { /* nada */ }
