@@ -4,7 +4,7 @@
 // (sessão própria em auth_at/, não briga com o robô de envio). Ao conectar, o WhatsApp entrega as
 // mensagens que chegaram desde a última rodada; o robô lê só os grupos de GO e responde:
 //
-//  • "código de devolução"            -> gera no Express (placa TMI3B48 -> a base que pediu) e responde.
+//  • "código de devolução"            -> gera no Express (placa TMI3B48, ou FYV8C17 no DF -> a base que pediu) e responde.
 //                                        Se já existe um código da base sem uso e válido, manda o mesmo.
 //  • AJ + "etiqueta"                  -> pergunta: 1 = nova etiqueta (mesma base) · 2 = virar para outra base.
 //    (se a mensagem já diz rasgada / apagada / ilegível / baixa, manda a etiqueta direto)
@@ -36,6 +36,8 @@ const { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, fetc
 const AUTH = process.env.AUTH_DIR || "auth_at";
 const ESTADO = process.env.ATEND_ESTADO || "atend_estado.json";
 const PLACA = process.env.ATEND_PLACA || "TMI3B48";
+const PLACA_DF = process.env.ATEND_PLACA_DF || "FYV8C17";   // 26/12 (Gisele): código das bases do DF sai com a placa do HUB DF-71
+const placaDe = (base) => (String(base).startsWith("DF-") ? PLACA_DF : PLACA);
 const UF = process.env.ATEND_UF || "GO";
 const TESTE = (process.env.GRUPO_TESTE || "").trim();           // link/nome do grupo de teste: só ele é atendido
 const GRUPO_ADMIN = (process.env.ATEND_GRUPO_ADMIN || "Robô Suporte Bases GO").trim();   // canal Gisele <-> robô (aprovações e avisos)
@@ -299,19 +301,20 @@ const dentro = (b, base) => String(base).split("/").includes(b);   // grupo pode
 async function codigoDevolucao(base, jid, m) {
   const site = (await bases()).get(base)?.site;
   if (!site) return enviar(jid, { text: `⚠️ Não achei a base ${base} no Express para gerar o código. A Gisele vai verificar.` }, m);
+  const placa = placaDe(base);
   const valido = (r) => r.nextSiteIdName === base && Number(r.usedFlag) === 0 && new Date(String(r.abortTime).replace(" ", "T")).getTime() > agora() + 2 * 3600e3;
-  const consulta = async () => (await ex("/admin/returnCode/pageQuery", { pageNumber: 1, pageSize: 50, params: { vehicleNumber: PLACA } }))?.records || [];
+  const consulta = async () => (await ex("/admin/returnCode/pageQuery", { pageNumber: 1, pageSize: 50, params: { vehicleNumber: placa } }))?.records || [];
   let cod = (await consulta()).find(valido);
   let novo = false;
   if (!cod) {
-    await ex("/admin/returnCode/generateReturnCode", { nextSiteId: site.id, vehicleNumber: PLACA });
+    await ex("/admin/returnCode/generateReturnCode", { nextSiteId: site.id, vehicleNumber: placa });
     novo = true;
     await espera(1500);
     cod = (await consulta()).filter((r) => r.nextSiteIdName === base).sort((a, b) => b.id - a.id)[0];
   }
   if (!cod) return enviar(jid, { text: "⚠️ Não consegui gerar o código de devolução agora. A Gisele vai verificar." }, m);
   log(base, novo ? "código de devolução gerado" : "código de devolução reaproveitado");
-  return enviar(jid, { text: `🔑 *Código de devolução · ${base}*\n\n*${cod.returnCode}*\n\nPlaca ${PLACA} · válido até ${dataBR(String(cod.abortTime).replace(" ", "T"))}` }, m);
+  return enviar(jid, { text: `🔑 *Código de devolução · ${base}*\n\n*${cod.returnCode}*\n\nPlaca ${placa} · válido até ${dataBR(String(cod.abortTime).replace(" ", "T"))}` }, m);
 }
 
 async function mandarEtiquetas(base, jid, ajs, quoted, titulo) {
@@ -800,7 +803,7 @@ async function main() {
 }
 
 export { pedidoDaBase, baseDoCep, pdfEtiquetas, baseCitada, RX_DEV, RX_VIRA, RX_ETQ, RX_DIRETO, st };
-export const _teste = { usarSock: (x) => { sock = x; }, produtos, atualizarPonto, votoEnquete, OPCOES, ufDoCep };
+export const _teste = { codigoDevolucao, usarSock: (x) => { sock = x; }, produtos, atualizarPonto, votoEnquete, OPCOES, ufDoCep };
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop())) main().then((c) => process.exit(c)).catch((e) => {
   log("ERRO:", e.message);
   try { gravarEstado(); } catch { /* nada */ }
