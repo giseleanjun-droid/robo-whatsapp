@@ -4,27 +4,25 @@ sladia.py - PACOTES DO DIA por base (26/12, pedido da Gisele): só GO e DF, de m
 
 Usa os MESMOS dados da aba "SLA do Dia" do Dashboard de SLA (DASH_MANIFEST.json e DASH_*_op / _res .b64 no Drive) e o texto do
 botão "Texto de cobrança (WhatsApp)" com o filtro "Vence hoje": resumo + pacotes por onde está e por motorista. Só leitura.
-26/12 (Gisele): só o que está COM A BASE. Pedido criado, aguardando entrada e em trânsito ficam fora da lista e dos totais.
+26/12 (Gisele): só o que está COM A BASE. Pedido criado, aguardando entrada e carga em viagem (sem entrada
+na base) ficam fora da lista e dos totais. Com entrada na base conta sempre, mesmo que a última linha do rastreio seja do HUB.
 Variáveis e saída: iguais às do raiox.py. O log mostra só contagens.
 """
 import datetime as dt
 import json
 import os
-import re
 
 import ler_matriz as lm
 import raiox as R
 
 ONDE = {"ROTA": ("🏍️", "EM ROTA"), "BASE": ("🏢", "NA BASE"), "INSUCESSO": ("↩️", "INSUCESSO (NA BASE)"), "ARMAZENADO": ("🗄️", "ARMAZENADO")}
-# mesma regra de "em trânsito" da dash do backlog (última movimentação de transferência/veículo)
-TRANSITO = re.compile(r"SAIU DO CENTRO DE TRANSBORDO|VEICULO FOI (DES)?BLOQUEADO|CHEGOU AO CENTRO DE DISTRIBUICAO|UNITIZADO|A CAMINHO|EM TRANSFERENCIA")
 
 
 def onde(r):
-    """Onde o pacote está, ou None se NÃO está com a base (pedido criado, aguardando entrada, em trânsito)."""
+    """Onde o pacote está, ou None se NÃO está com a base (nunca teve entrada nela: pedido criado, aguardando entrada, em viagem)."""
     st, mov = R.ordem(r[10]).upper(), R.ordem(r[11]).upper()
-    if TRANSITO.search(mov) or (r[5] == "NAO_CHEGOU" and "ENTREGA FALHOU" not in mov):
-        return None   # sem entrada na base; exceção: já houve tentativa de entrega, então está com a base
+    if r[5] == "NAO_CHEGOU" and "ENTREGA FALHOU" not in mov:
+        return None   # exceção: já houve tentativa de entrega, então está com a base
     if r[5] == "ROTA":
         return "ROTA"
     return "INSUCESSO" if "PROBLEMA" in st else "ARMAZENADO" if "ARMAZENADO" in st else "BASE"

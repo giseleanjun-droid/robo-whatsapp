@@ -5,8 +5,8 @@ raiox.py - RAIO-X DO BACKLOG por base (26/12, pedido da Gisele): só GO e DF.
 Usa a MESMA foto que o Dashboard de Backlog mostra (arquivos BL_MANIFEST.json e BL_<UF>_<dia>.b64 que o Apps Script
 grava no Drive), com as mesmas contas da aba "Raio-X da Base" e do botão "Todo o backlog desta base". Só leitura.
 
-26/12 (Gisele): só o que está COM A BASE (em rota, na base, insucesso, armazenado). Em trânsito fica fora da lista e dos totais;
-por isso o total pode ser menor que o da dash.
+26/12 (Gisele, conferido no rastreio): o "em trânsito" da dash JÁ está com a base - ela recebeu, e depois caiu um registro atrasado do
+caminhão no HUB. Aqui ele vai pela situação do pacote (com o motorista, na base, insucesso ou armazenado). O total é o mesmo da dash.
 
 Cada base recebe: 1 mensagem com o resumo + a lista completa separada por onde está o pacote e por motorista.
 Lista grande sai em partes (PARTE 1/3...), sem cortar o bloco de um motorista no meio (a não ser que ele sozinho não caiba).
@@ -32,7 +32,7 @@ MAX = int(os.environ.get("RAIOX_MAX") or 55000)   # letras por mensagem (o Whats
 SIGLA_HUB = {"DF-W-H001": "DF-71", "GO-W-H001": "GO-74"}
 DIAS_EXTRAVIO, DIAS_PERDA, DIAS_ALERTA, PRIORIDADE = 7, 20, 5, "TIKTOK"   # iguais ao CFG da dash
 ONDE = {1: ("🏍️", "EM ROTA"), 2: ("🏢", "NA BASE"), 3: ("↩️", "INSUCESSO (NA BASE)"), 4: ("🗄️", "ARMAZENADO / RETIDO"),
-        5: ("🚚", "EM TRÂNSITO"), 0: ("❔", "OUTRO")}
+        0: ("❔", "OUTRO")}
 LINHA = "━━━━━━━━━━━━"
 
 
@@ -68,7 +68,7 @@ def expandir(ds):
     for i in range(ds["n"]):
         b = D["b"][C["b"][i]]
         r = {"w": C["w"][i], "b": SIGLA_HUB.get(b, b), "c": D["c"][C["c"][i]], "d": D["d"][C["d"][i]] or "", "e": D["e"][C["e"][i]],
-             "m": D["m"][C["m"][i]] or "", "v": C["v"][i] or 0, "o": C["o"][i], "k": C["k"][i], "p": C["p"][i], "tr": C["tr"][i], "fl": C["fl"][i],
+             "m": D["m"][C["m"][i]] or "", "v": C["v"][i] or 0, "o": onde_real(C["o"][i], D["s"][C["s"][i]]), "k": C["k"][i], "p": C["p"][i], "tr": C["tr"][i], "fl": C["fl"][i],
              "dPar": dia(C["ent"][i]), "dVenc": dia(C["prz"][i]), "dVencB": dia(C["pb"][i]), "dSem": dia(C["ult"][i])}
         r["dRota"] = dia(C["sai"][i]) if r["o"] == 1 else None
         d = r["dVenc"]
@@ -81,25 +81,29 @@ def expandir(ds):
     return rows, sai
 
 
-def com_a_base(rows):
-    return [r for r in rows if not r["p"] and r["o"] != 5]   # 5 = em trânsito: não dá para cobrar da base
+def onde_real(o, status):
+    """Tira o "em trânsito" (5): usa a situação do pacote, com a mesma regra da dash para os demais."""
+    if o != 5:
+        return o
+    s = ordem(status)
+    return (1 if "rota" in s or "saiu" in s else 2 if "aguardando" in s else 4 if "armazenado" in s or "retido" in s
+            else 3 if any(x in s for x in ("problema", "anormal", "insucesso", "falha")) else 0)
 
 
 def contar(rows, sai):
-    op, perdas = com_a_base(rows), [r for r in rows if r["p"]]
-    todos = [r for r in rows if not r["p"]]   # entradas e baixas: comparação com a foto anterior, igual à dash
+    op, perdas = [r for r in rows if not r["p"]], [r for r in rows if r["p"]]
     q = lambda f: sum(1 for r in op if f(r))
     rota = [r["dRota"] for r in op if r["dRota"] is not None]
-    fluxo = any(r["fl"] != 9 for r in todos)
+    fluxo = any(r["fl"] != 9 for r in op)
     baixou, transf, fora = (sum(1 for s in sai if not s["p"] and s["x"] == x) for x in (1, 3, 2))
-    ontem = sum(1 for r in todos if r["fl"] == 0) + sum(1 for r in perdas if r["fl"] == 3) + baixou + transf + fora
+    ontem = q(lambda r: r["fl"] == 0) + sum(1 for r in perdas if r["fl"] == 3) + baixou + transf + fora
     return {
-        "op": len(op), "v": sum(r["v"] for r in op),
+        "op": len(op), "v": sum(r["v"] for r in op), "delta": len(op) - ontem if fluxo else None,
         "venc": q(lambda r: r["sit"] == "VENCIDO"), "mVenc": max([r["dVenc"] for r in op if r["sit"] == "VENCIDO"], default=0),
         "hoje": q(lambda r: r["sit"] == "HOJE"), "amanha": q(lambda r: r["sit"] == "AMANHA"), "prazo": q(lambda r: r["sit"] == "PRAZO"),
         "semprazo": q(lambda r: r["sit"] == "SEMPRAZO"),
         "o": {k: q(lambda r, k=k: r["o"] == k) for k in ONDE}, "medRota": sum(rota) / len(rota) if rota else None, "rota3": sum(1 for x in rota if x >= 3),
-        "baixou": baixou if fluxo else None, "entraram": sum(1 for r in todos if r["fl"] in (1, 2)) if fluxo else None,
+        "baixou": baixou if fluxo else None, "entraram": q(lambda r: r["fl"] in (1, 2)) if fluxo else None,
         "taxa": (baixou, ontem - fora), "ext": q(lambda r: r["dPar"] is not None and r["dPar"] > DIAS_EXTRAVIO),
         "vira": q(lambda r: r["dVenc"] is not None and DIAS_PERDA - DIAS_ALERTA <= r["dVenc"] < DIAS_PERDA),
         "perdas": len(perdas), "pV": sum(r["v"] for r in perdas), "naoPert": q(lambda r: r["k"] == 3), "esgot": q(lambda r: r["tr"] == 0),
@@ -108,13 +112,14 @@ def contar(rows, sai):
     }
 
 
-def resumo(base, A, foto):
+def resumo(base, A, foto, ref):
     o = A["o"]
+    var = "" if A["delta"] is None else f" · {'+' if A['delta'] > 0 else ''}{fn(A['delta'])} em relação a {ref}"
     med = "-" if A["medRota"] is None else f"{A['medRota']:.1f}".replace(".", ",")
     blocos = [
         f"🔎 *RAIO-X DO BACKLOG*\n📍 *{base}*\n_Foto de {foto}_",
         LINHA,
-        f"📦 *Backlog com a base: {pl(A['op'], 'pacote', 'pacotes')}*\n{fr(A['v'])}",
+        f"📦 *Backlog: {pl(A['op'], 'pacote', 'pacotes')}*\n{fr(A['v'])}{var}",
         f"🔴 *Vencidos: {fn(A['venc'])}* ({fp(A['venc'], A['op'])})" + (f"\nMaior atraso: {pl(A['mVenc'], 'dia', 'dias')}" if A["venc"] else ""),
         f"🟡 *Vencem hoje: {fn(A['hoje'])}*\nAmanhã: {fn(A['amanha'])}",
         LINHA,
@@ -175,7 +180,7 @@ def empacotar(blocos, maximo):
 
 def lista(base, rows, foto, maximo=MAX):
     """Partes da lista: seção (onde está) -> motorista / motivo do insucesso -> pacotes (mais atrasado primeiro)."""
-    op = com_a_base(rows)
+    op = [r for r in rows if not r["p"]]
     # blocos = (título da seção, texto do grupo)
     blocos = []
     for k, (ic, nome) in ONDE.items():
@@ -269,12 +274,13 @@ def main():
         ds = descompactar(s, p["arquivos"])
         rows, sai = expandir(ds)
         foto = p["geradoEm"][:5] + " às " + p["geradoEm"][11:16]
+        ref = f"{p['ontemRef'][8:10]}/{p['ontemRef'][5:7]}" if p.get("ontemRef") else ""
         for b in sorted(x for x in grupos if x[:2] == uf):
             rb = [r for r in rows if r["b"] == b]
-            if not com_a_base(rb):
+            if not any(not r["p"] for r in rb):
                 sem.append(b)
                 continue
-            textos = [resumo(b, contar(rb, [x for x in sai if x["b"] == b]), foto)] + lista(b, rb, foto)
+            textos = [resumo(b, contar(rb, [x for x in sai if x["b"] == b]), foto, ref)] + lista(b, rb, foto)
             for i, t in enumerate(textos):
                 out.append({"base": b, "uf": uf, "grupo": grupos[b][0], "link": grupos[b][1], "texto": t, "continua": i < len(textos) - 1})
     if velhas:
