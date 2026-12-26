@@ -4,30 +4,44 @@ sladia.py - PACOTES DO DIA por base (26/12, pedido da Gisele): só GO e DF, de m
 
 Usa os MESMOS dados da aba "SLA do Dia" do Dashboard de SLA (DASH_MANIFEST.json e DASH_*_op / _res .b64 no Drive) e o texto do
 botão "Texto de cobrança (WhatsApp)" com o filtro "Vence hoje": resumo + pacotes por onde está e por motorista. Só leitura.
+26/12 (Gisele): só o que está COM A BASE. Pedido criado, aguardando entrada e em trânsito ficam fora da lista e dos totais.
 Variáveis e saída: iguais às do raiox.py. O log mostra só contagens.
 """
 import datetime as dt
 import json
 import os
+import re
 
 import ler_matriz as lm
 import raiox as R
 
-ONDE = {"ROTA": ("🏍️", "EM ROTA"), "BASE": ("🏢", "NA BASE"), "NAO_CHEGOU": ("🚛", "AINDA NÃO CHEGOU NA BASE")}
+ONDE = {"ROTA": ("🏍️", "EM ROTA"), "BASE": ("🏢", "NA BASE"), "INSUCESSO": ("↩️", "INSUCESSO (NA BASE)"), "ARMAZENADO": ("🗄️", "ARMAZENADO")}
+# mesma regra de "em trânsito" da dash do backlog (última movimentação de transferência/veículo)
+TRANSITO = re.compile(r"SAIU DO CENTRO DE TRANSBORDO|VEICULO FOI (DES)?BLOQUEADO|CHEGOU AO CENTRO DE DISTRIBUICAO|UNITIZADO|A CAMINHO|EM TRANSFERENCIA")
+
+
+def onde(r):
+    """Onde o pacote está, ou None se NÃO está com a base (pedido criado, aguardando entrada, em trânsito)."""
+    st, mov = R.ordem(r[10]).upper(), R.ordem(r[11]).upper()
+    if TRANSITO.search(mov) or (r[5] == "NAO_CHEGOU" and "ENTREGA FALHOU" not in mov):
+        return None   # sem entrada na base; exceção: já houve tentativa de entrega, então está com a base
+    if r[5] == "ROTA":
+        return "ROTA"
+    return "INSUCESSO" if "PROBLEMA" in st else "ARMAZENADO" if "ARMAZENADO" in st else "BASE"
 
 
 def contar(partes, hoje):
-    """partes = [(op, res)] -> {base: {due, ok, hoje: [linhas], atr}} (DF pode vir em 2 planilhas: soma)."""
+    """partes = [(op, res)] -> {base: {ok, hoje: [linhas], atr}}, só com o que está com a base (DF pode vir em 2 planilhas: soma)."""
     out = {}
-    pega = lambda b: out.setdefault(b, {"due": 0, "ok": 0, "hoje": [], "atr": 0})
+    pega = lambda b: out.setdefault(b, {"ok": 0, "hoje": [], "atr": 0})
     for op, res in partes:
         T, B = res["dic"]["t"], res["dic"]["b"]
         for r in res["h"]:
             if r[0] == 0 and T[r[1]] == hoje:
-                o = pega(B[r[2]])
-                o["due"] += r[7]
-                o["ok"] += r[7] if r[6] & 1 else 0
+                pega(B[r[2]])["ok"] += r[7] if r[6] & 1 else 0
         for r in op["hoje"]:
+            if onde(r) is None:
+                continue
             if r[6] == "HOJE":
                 pega(r[1])["hoje"].append(r)
             else:
@@ -37,15 +51,18 @@ def contar(partes, hoje):
 
 def montar(base, A, ddmm, foto, maximo=R.MAX):
     rs = A["hoje"]
-    q = {k: [r for r in rs if r[5] == k] for k in ONDE}
-    n = R.fn
+    q = {k: [r for r in rs if onde(r) == k] for k in ONDE}
+    n, tot = R.fn, A["ok"] + len(rs)
     resumo = [
         f"🎯 *PACOTES DO DIA · {ddmm}*\n📍 *{base}*\n_Foto de {foto}_",
         R.LINHA,
-        f"📅 *Vencem hoje: {R.pl(A['due'], 'pacote', 'pacotes')}*\nJá entregues no prazo: {n(A['ok'])} ({R.fp(A['ok'], A['due'])})",
+        f"📅 *Vencem hoje com a base: {R.pl(tot, 'pacote', 'pacotes')}*\nJá entregues no prazo: {n(A['ok'])} ({R.fp(A['ok'], tot)})",
         f"🟡 *Faltam entregar: {n(len(rs))}*",
-        f"🏍️ Em rota: *{n(len(q['ROTA']))}*\n🏢 Na base: *{n(len(q['BASE']))}*\n🚛 Ainda não chegaram: *{n(len(q['NAO_CHEGOU']))}*",
+        "\n".join(f"{ONDE[k][0]} {rot}: *{n(len(q[k]))}*" for k, rot in (("ROTA", "Em rota"), ("BASE", "Na base"), ("INSUCESSO", "Insucesso"),
+                                                                       ("ARMAZENADO", "Armazenado")) if q[k]),
     ]
+    if not rs:
+        resumo.pop()
     if A["atr"]:
         resumo.append(f"🔴 *Atrasados de outros dias: {n(A['atr'])}*\n_A lista completa do backlog vai à tarde._")
     if not rs:
@@ -90,7 +107,7 @@ def main():
         C = contar([(R.descompactar(s, p["arquivos"]["op"]), R.descompactar(s, p["arquivos"]["res"])) for p in ps], hoje)
         for b in sorted(x for x in grupos if x[:2] == uf):
             A = C.get(b)
-            if not A or not (A["due"] or A["hoje"]):
+            if not A or not (A["ok"] or A["hoje"]):
                 sem += 1
                 continue
             textos = montar(b, A, f"{hoje[8:10]}/{hoje[5:7]}", max(bds).strftime("%d/%m às %H:%M"))
