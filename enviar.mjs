@@ -9,6 +9,7 @@
 // MODO=vigia   -> só conecta e confere se a conta continua pareada (21h, avisa antes do envio)
 // MODO=grupos  -> só lista quantos grupos a conta tem e quais bases acharam grupo (não envia nada).
 // MODO=raiox   -> igual ao enviar, com o Raio-X do backlog de cada base de GO e DF (raiox.py): resumo + lista em partes
+// MODO=sladia  -> igual ao enviar, com os pacotes que vencem hoje em cada base de GO e DF (sladia.py)
 // GRUPO_TESTE  -> se preenchido (nome do grupo), TODAS as mensagens vão para esse grupo (teste).
 // Destino pode ser também uma PESSOA: telefone com DDD na coluna do grupo (ex.: linha DIRETORIA).
 //
@@ -239,7 +240,7 @@ async function main() {
   if (MODO === "fechamento" && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync("fech.txt", new Date().toISOString());
   if (MODO === "senhas" && env > 0) fs.writeFileSync("senha.txt", new Date().toISOString());
   if (MODO === "plano" && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync("plano.txt", new Date().toISOString());
-  if (MODO === "raiox" && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync("raiox.txt", new Date().toISOString());   // Raio-X do backlog: trava por horário
+  if ((MODO === "raiox" || MODO === "sladia") && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync(MODO + ".txt", new Date().toISOString());   // Raio-X do backlog: trava por horário
   if (MODO === "hub" && !GRUPO_TESTE && env > 0) fs.writeFileSync("hub.txt", new Date().toISOString());   // imagens do HUB: trava por horário
   // aviso de devolução: trava por dia (o automático das 08:30 não repete o que já foi mandado no dia)
   if (MODO === "aviso" && !GRUPO_TESTE && !String(process.env.SO_BASES || "").trim() && env > 0) fs.writeFileSync("aviso.txt", new Date().toISOString());

@@ -139,6 +139,35 @@ def linha(r):
     return f"{marca} · {r['w']} · {r['c']}{extra}{' 🎵' if r['e'] == PRIORIDADE else ''}"
 
 
+def cortar(sec, cab, linhas, maximo):
+    """Um grupo (motorista) vira 1 bloco; se sozinho não cabe numa mensagem, continua na próxima."""
+    blocos, pedaco, tam = [], [], 0
+    for ln in linhas:
+        if tam + len(ln) > maximo - 600:
+            blocos.append((sec, cab, pedaco))
+            pedaco, tam, cab = [], 0, (cab + " _continuação_" if cab and "_cont" not in cab else cab)
+        pedaco.append(ln)
+        tam += len(ln) + 1
+    return blocos + [(sec, cab, pedaco)]
+
+
+def empacotar(blocos, maximo):
+    """Junta os blocos (seção, título do grupo, linhas) em partes que cabem numa mensagem."""
+    partes, atual, sec_atual, tam = [], [], None, 0
+    for sec, cab, ls in blocos:
+        corpo = (cab + "\n" if cab else "") + "\n".join(ls)
+        if atual and tam + len(corpo) + len(sec) > maximo - 400:
+            partes.append(atual)
+            atual, sec_atual, tam = [], None, 0
+        if sec != sec_atual:
+            atual.append(sec)
+            tam += len(sec) + 2
+            sec_atual = sec
+        atual.append(corpo)
+        tam += len(corpo) + 2
+    return partes + [atual] if atual else partes
+
+
 def lista(base, rows, foto, maximo=MAX):
     """Partes da lista: seção (onde está) -> motorista / motivo do insucesso -> pacotes (mais atrasado primeiro)."""
     op = [r for r in rows if not r["p"]]
@@ -155,29 +184,8 @@ def lista(base, rows, foto, maximo=MAX):
             grupos.setdefault(g, []).append(r)
         for g in sorted(grupos, key=ordem):
             rs = sorted(grupos[g], key=lambda r: -(r["dVenc"] if r["dVenc"] is not None else -999))
-            cab = f"{'👤' if k == 1 else '📝'} *{g}* ({fn(len(rs))})" if g else ""
-            pedaco, tam = [], 0
-            for ln in map(linha, rs):   # um grupo que sozinho não cabe numa mensagem é continuado na próxima
-                if tam + len(ln) > maximo - 600:
-                    blocos.append((sec, cab, pedaco))
-                    pedaco, tam, cab = [], 0, (cab + " _continuação_" if cab and "_cont" not in cab else cab)
-                pedaco.append(ln)
-                tam += len(ln) + 1
-            blocos.append((sec, cab, pedaco))
-    partes, atual, sec_atual, tam = [], [], None, 0
-    for sec, cab, ls in blocos:
-        corpo = (cab + "\n" if cab else "") + "\n".join(ls)
-        if atual and tam + len(corpo) + len(sec) > maximo - 400:
-            partes.append(atual)
-            atual, sec_atual, tam = [], None, 0
-        if sec != sec_atual:
-            atual.append(sec)
-            tam += len(sec) + 2
-            sec_atual = sec
-        atual.append(corpo)
-        tam += len(corpo) + 2
-    if atual:
-        partes.append(atual)
+            blocos += cortar(sec, f"{'👤' if k == 1 else '📝'} *{g}* ({fn(len(rs))})" if g else "", [linha(r) for r in rs], maximo)
+    partes = empacotar(blocos, maximo)
     leg = "🔴 vencido (dias de atraso)\n🟡 vence hoje\n🔵 vence amanhã\n🟢 no prazo (dias que faltam)" + (
         "\n⚪ sem prazo" if any(r["sit"] == "SEMPRAZO" for r in op) else "") + ("\n🎵 TikTok" if any(r["e"] == PRIORIDADE for r in op) else "")
     out = []
@@ -194,21 +202,37 @@ def baixar(s, fid):
     return r.text
 
 
-def main():
+def sessao():
     from google.auth.transport.requests import AuthorizedSession
     from google.oauth2 import service_account
-    s = AuthorizedSession(service_account.Credentials.from_service_account_file(os.environ["DRIVE_TOKEN"], scopes=lm.ESCOPO))
-    pasta = os.environ["PASTA_SLA"]
-    r = s.get("https://www.googleapis.com/drive/v3/files", params={"q": "name = 'BL_MANIFEST.json' and trashed = false", "fields": "files(id)",
+    return AuthorizedSession(service_account.Credentials.from_service_account_file(os.environ["DRIVE_TOKEN"], scopes=lm.ESCOPO))
+
+
+def ler_manifesto(s, nome):
+    r = s.get("https://www.googleapis.com/drive/v3/files", params={"q": f"name = '{nome}' and trashed = false", "fields": "files(id)",
               "orderBy": "modifiedTime desc", "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"}, timeout=60)
     r.raise_for_status()
     f = r.json().get("files", [])
     if not f:
-        lm.parar("dados do Dashboard de Backlog não encontrados no Drive")
-    man = json.loads(baixar(s, f[0]["id"]))
-    hoje = dt.datetime.now(FUSO).strftime("%Y-%m-%d")
+        lm.parar(f"dados da dash ({nome}) não encontrados no Drive")
+    return json.loads(baixar(s, f[0]["id"]))
 
-    gid = lm.achar(s, pasta, lm.NOME_GRUPOS)
+
+def descompactar(s, ids):
+    return json.loads(gzip.decompress(base64.b64decode("".join(baixar(s, i) for i in ids))))
+
+
+def fresco(bd, turno, agora):
+    """O BD do robô (hora em que foi gravado) serve para este envio? Tem de ser de hoje; envio da tarde pede o BD da tarde."""
+    if os.environ.get("IGNORAR_DATA") == "1":
+        return True
+    h = re.search(r"-(\d{2})h\d{2}$", turno or "")
+    return bool(bd) and bd.date() == agora.date() and (not h or int(h[1]) < 14 or bd.hour >= 14)
+
+
+def ler_grupos(s):
+    """{base: (grupo, link)} da planilha GRUPOS WHATSAPP, só GO e DF, sem HUB, DIRETORIA e linhas de teste."""
+    gid = lm.achar(s, os.environ["PASTA_SLA"], lm.NOME_GRUPOS)
     if not gid:
         lm.parar("planilha GRUPOS WHATSAPP não encontrada")
     g = lm.aba(s, gid, "GRUPOS")
@@ -220,16 +244,24 @@ def main():
     grupos = {}
     for x in g.to_dict("records"):
         b = str(x.get("base", "")).strip().upper()
-        if re.match(r"^[A-Z]{2}-W-(?!H)", b) and b[:2] in ufs and (not so or b in so):   # sem HUB, DIRETORIA e testes
+        if re.match(r"^[A-Z]{2}-W-(?!H)", b) and b[:2] in ufs and (not so or b in so):
             grupos[b] = (str(x.get(cg, "") or "").strip(), str(x.get(cl, "") or "").strip())
+    return grupos, ufs
+
+
+def main():
+    s, agora = sessao(), dt.datetime.now(FUSO)
+    man = ler_manifesto(s, "BL_MANIFEST.json")
+    grupos, ufs = ler_grupos(s)
 
     out, velhas, sem = [], [], []
     for uf in ufs:
         p = (man.get("partes") or {}).get(uf)
-        if not p or (p["hojeRef"] != hoje and os.environ.get("IGNORAR_DATA") != "1"):
-            velhas.append(uf)   # nunca manda foto de outro dia como se fosse de hoje
+        bd = dt.datetime.fromtimestamp(p["fonteAtualizada"] / 1000, FUSO) if p and p.get("fonteAtualizada") else None
+        if not p or not fresco(bd, os.environ.get("TURNO"), agora):
+            velhas.append(uf)   # nunca manda foto velha como se fosse a de agora
             continue
-        ds = json.loads(gzip.decompress(base64.b64decode("".join(baixar(s, i) for i in p["arquivos"]))))
+        ds = descompactar(s, p["arquivos"])
         rows, sai = expandir(ds)
         foto = p["geradoEm"][:5] + " às " + p["geradoEm"][11:16]
         ref = f"{p['ontemRef'][8:10]}/{p['ontemRef'][5:7]}" if p.get("ontemRef") else ""
@@ -242,9 +274,9 @@ def main():
             for i, t in enumerate(textos):
                 out.append({"base": b, "uf": uf, "grupo": grupos[b][0], "link": grupos[b][1], "texto": t, "continua": i < len(textos) - 1})
     if velhas:
-        print("foto do backlog não é de hoje, não envia:", " ".join(velhas))
+        print("foto do backlog velha, não envia:", " ".join(velhas))
     if not out:
-        lm.parar("nenhuma mensagem do Raio-X: a foto do backlog não é de hoje ou nenhuma base com pacote")
+        lm.parar("Raio-X do backlog: a dash ainda não tem a foto nova (a rodada do robô falhou ou atrasou). Confira o login do SRM/Express")
     (AQUI / "mensagens.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     print(f"raio-x: {len({x['base'] for x in out})} bases, {len(out)} mensagens, maior com {max(len(x['texto']) for x in out)} letras; sem backlog: {len(sem)}")
 
