@@ -138,7 +138,7 @@ def resumo(base, A, foto, ref):
     ]
     if A["prio"]:
         blocos.append(f"🎵 *TikTok: {fn(A['prio'])}*\nVencidos ou vencendo hoje: {fn(A['prioVenc'])}")
-    blocos += [LINHA, "👇 A lista completa, separada por motorista, vem logo abaixo."]
+    blocos += [LINHA, "🔴 vencido (dias de atraso)\n🟡 vence hoje\n🔵 vence amanhã\n🟢 no prazo (dias que faltam)\n⚪ sem prazo\n🎵 TikTok", "👇 *As AJ vão na próxima mensagem*, separadas por motorista."]
     return "\n\n".join(blocos)
 
 
@@ -178,6 +178,12 @@ def empacotar(blocos, maximo):
     return partes + [atual] if atual else partes
 
 
+def cabecalho(titulo, i, partes, n):
+    """27/12 (Gisele): o WhatsApp corta texto comprido em "Ler mais"; o título é curto para as AJ aparecerem logo no começo."""
+    parte = f" · PARTE {i}/{partes}" if partes > 1 else ""
+    return f"{titulo}{parte}" + ('\n👇 _Toque em "Ler mais" para ver todas as AJ_' if n > 10 else "")
+
+
 def lista(base, rows, foto, maximo=MAX):
     """Partes da lista: seção (onde está) -> motorista / motivo do insucesso -> pacotes (mais atrasado primeiro)."""
     op = [r for r in rows if not r["p"]]
@@ -196,13 +202,10 @@ def lista(base, rows, foto, maximo=MAX):
             rs = sorted(grupos[g], key=lambda r: -(r["dVenc"] if r["dVenc"] is not None else -999))
             blocos += cortar(sec, f"{'👤' if k == 1 else '📝'} *{g}* ({fn(len(rs))})" if g else "", [linha(r) for r in rs], maximo)
     partes = empacotar(blocos, maximo)
-    leg = "🔴 vencido (dias de atraso)\n🟡 vence hoje\n🔵 vence amanhã\n🟢 no prazo (dias que faltam)" + (
-        "\n⚪ sem prazo" if any(r["sit"] == "SEMPRAZO" for r in op) else "") + ("\n🎵 TikTok" if any(r["e"] == PRIORIDADE for r in op) else "")
     out = []
     for i, p in enumerate(partes, 1):
-        n = f" · PARTE {i}/{len(partes)}" if len(partes) > 1 else ""
-        cab = f"📦 *TODO O BACKLOG{n}*\n📍 *{base}* · {pl(len(op), 'pacote', 'pacotes')}\n_Foto de {foto}_"
-        out.append("\n\n".join([cab] + ([leg] if i == 1 else []) + p))
+        cab = cabecalho(f"📦 *BACKLOG · {base}*", i, len(partes), len(op))
+        out.append("\n\n".join([cab, p[0].removeprefix(LINHA + "\n")] + p[1:]))
     return out
 
 

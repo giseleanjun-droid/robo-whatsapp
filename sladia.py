@@ -4,6 +4,7 @@ sladia.py - PACOTES DO DIA por base (26/12, pedido da Gisele): só GO e DF, de m
 
 Usa os MESMOS dados da aba "SLA do Dia" do Dashboard de SLA (DASH_MANIFEST.json e DASH_*_op / _res .b64 no Drive) e o texto do
 botão "Texto de cobrança (WhatsApp)" com o filtro "Vence hoje": resumo + pacotes por onde está e por motorista. Só leitura.
+27/12 (Gisele): resumo e AJ em mensagens separadas; juntos, o WhatsApp escondia as AJ no "Ler mais".
 26/12 (Gisele): só o que está COM A BASE. Pedido criado, aguardando entrada e carga em viagem (sem entrada
 na base) ficam fora da lista e dos totais. Com entrada na base conta sempre, mesmo que a última linha do rastreio seja do HUB.
 Variáveis e saída: iguais às do raiox.py. O log mostra só contagens.
@@ -77,11 +78,11 @@ def montar(base, A, ddmm, foto, maximo=R.MAX):
             blocos += R.cortar(sec, f"👤 *{g}* ({n(len(ls))})" if g else "", ls, maximo - 900)
     if any(r[3] == R.PRIORIDADE for r in rs):
         resumo.append("🎵 = TikTok (prioridade)")
-    partes = R.empacotar(blocos, maximo - 900)   # sobra espaço para o resumo na 1ª mensagem
-    out = []
+    partes = R.empacotar(blocos, maximo - 900)
+    out = ["\n\n".join(resumo + ["👇 *As AJ vão na próxima mensagem.*"])]
     for i, p in enumerate(partes, 1):
-        cab = resumo if i == 1 else [f"🎯 *PACOTES DO DIA · {ddmm} · PARTE {i}/{len(partes)}*\n📍 *{base}*"]
-        out.append("\n\n".join(cab + p))
+        cab = R.cabecalho(f"🎯 *VENCEM HOJE · {base}*", i, len(partes), len(rs))
+        out.append("\n\n".join([cab, p[0].removeprefix(R.LINHA + "\n")] + p[1:]))
     return out
 
 
