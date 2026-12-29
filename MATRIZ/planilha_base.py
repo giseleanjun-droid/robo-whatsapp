@@ -98,11 +98,10 @@ def aba_sla_resultados(wb, base, S, carimbo):
     _card(ws, 2, 1, f"SLA MÊS ANJUN\n{_pct(k['sla_a_mes'])}", _cor_sla(k["sla_a_mes"]))
     _card(ws, 2, 3, f"SLA MÊS BASE\n{_pct(k['sla_b_mes'])}", _cor_sla(k["sla_b_mes"]))
     if k.get("ds_mes"):
-        _card(ws, 2, 5, f"🌅 SAIU ATÉ 10H DO DIA SEGUINTE\n{_pct(k['pct_ds'])}", _cor_sla(k["pct_ds"]))
+        _card(ws, 2, 5, f"🌅 SAIU CEDO (ATÉ 10H)\n{_pct(k['pct_ds'])}", _cor_sla(k["pct_ds"]))
         _card(ws, 2, 7, f"🧱 NO PISO AGORA\n{int(k['ds_piso'])}", "F4CCCC" if k["ds_piso"] else "D9EAD3")
         _card(ws, 2, 9, f"🏷️ COM O EMBARCADOR (fora do SLA)\n{int(k['criados'])}", "CFE2F3")
-    ws.cell(4, 1, "Como a conta é feita: mês até ontem · pedido criado fica fora do SLA · quem entrou na base após 09h ganha 1 dia no SLA Base, mas tem que "
-                  "sair para rota até as 10h do dia útil seguinte (aba 🌅 SAIR CEDO).").font = Font(size=9, italic=True, color="666666")
+    ws.cell(4, 1, "O SLA do mês vai até ontem. Pedido criado, ainda com o embarcador, fica fora. As AJ que precisam sair cedo estão na aba 🌅 SAIR CEDO.").font = Font(size=9, italic=True, color="666666")
     # 17/12 (pedido da Gisele): nesta aba saem MALHA (km) e os cards/linhas SHEIN e TIKTOK (a dash continua com tudo;
     # nas listas de pacotes o embarcador continua colorido e os motoristas mantêm as colunas TIKTOK)
     lin = 5
@@ -131,7 +130,7 @@ def aba_sla_resultados(wb, base, S, carimbo):
         return (g(a, x) / g(b, x)) if g(b, x) else None
     linhas = [["SLA Anjun %"] + [taxa("suc", "dem", x) for x in dias],
               ["SLA Base %"] + [taxa("sucb", "demb", x) for x in dias],
-              ["🌅 Entrou após 09h: saiu até 10h do dia seguinte %"] + [taxa("ds_ok", "ds", x) for x in dias]]
+              ["🌅 Saiu cedo (até 10h) %"] + [taxa("ds_ok", "ds", x) for x in dias]]
     n_pct = len(linhas)
     for rot, c in [("Pacotes do dia SLA Anjun", "dem"), ("Não entregues SLA Anjun", None), ("Entregue (Baixas)", "entregue"),
                    ("Recebido", "recebido"), (f"Recebido após {motor.HORA_CORTE:02d}h", "recebido_apos9"),
@@ -183,7 +182,7 @@ def aba_sair_cedo(wb, base, S, carimbo):
     ws = wb.create_sheet("🌅 SAIR CEDO")
     ws.sheet_view.showGridLines = False
     n1 = int((l["piso"] == 1).sum())
-    ws.cell(1, 1, f"{carimbo}  ·  🧱 {n1} no piso (já passou das 10h do dia seguinte) · ⏰ {len(l) - n1} para sair até as 10h").font = Font(size=9, bold=True)
+    ws.cell(1, 1, f"{carimbo}  ·  🧱 {n1} no piso (já deveriam ter saído) · ⏰ {len(l) - n1} para sair até as 10h").font = Font(size=9, bold=True)
     if l.empty:
         ws.cell(3, 1, "Zerado! ✅")
         return
