@@ -3,8 +3,8 @@
 torre.py - TORRE DE CONTROLE por base (29/12, pedido da Gisele): só GO e DF.
 
 Usa _EXPRESS_BASES.json (tudo o que está na mão das bases, AJ por AJ, gravado pelo robô do HUB a partir da exportação do Express).
-09h e 15h = completa: resumo + lista (vence hoje, depois os vencidos mais antigos). 12h e 18h = só o que segue aberto desde o envio
-anterior. Entram na cobrança: vencidos e os que vencem hoje. Perda confirmada e roubo ficam fora (não há o que entregar).
+Às 9h, 12h, 15h e 18h, sempre completa (29/12, Gisele: "sempre mantenha a longa"): resumo + lista (vence hoje, depois os vencidos mais
+antigos), com o que saiu da lista desde o envio anterior. A 1ª mensagem marca todos do grupo (@todos). Entram na cobrança: vencidos e os que vencem hoje. Perda confirmada e roubo ficam fora (não há o que entregar).
 A lista é limitada (bases grandes passam de 2.000 AJ); a completa fica na planilha da base, cujo link vai na mensagem.
 
 Variáveis: DRIVE_TOKEN, PASTA_SLA, TURNO (AAAA-MM-DD_HHh ou AAAA-MM-DD-HHhMM), SO_BASES, GRUPO_TESTE (no teste aceita dado de até 12 h).
@@ -27,7 +27,6 @@ ARQ = "_EXPRESS_BASES.json"
 PASTA_BASES = "PLANILHAS DAS BASES (SLA + BACKLOG)"
 IDADE_MAX = 150          # minutos: dado mais velho que isso não é "agora"
 COTA = {"hoje": 60, "rota": 60, "base": 40, "anom": 30}      # AJ por seção na lista completa (a sobra passa para as outras)
-COTA_PARCIAL = {"hoje": 20, "rota": 25, "base": 15, "anom": 10}
 SEC = {"hoje": "🟡 *VENCEM HOJE*", "rota": "🏍️ *VENCIDOS COM MOTORISTA*", "base": "🏢 *VENCIDOS PARADOS NA BASE*", "anom": "⚠️ *VENCIDOS COM ANOMALIA*"}
 fn, pl = R.fn, R.pl
 
@@ -110,12 +109,17 @@ def rodape(link):
     return f"📎 *Lista completa na planilha da base* (aba 🚨 BACKLOG PACOTES):\n{link}" if link else ""
 
 
-def completa(base, hora, foto, rows, link):
+def completa(base, hora, foto, rows, link, antes=None):
+    """antes = {"hora", "aj": set} do envio anterior de hoje, ou None."""
     at = atencao(rows)
     perda = sum(1 for r in rows if r["perda"])
     esc = escolher(at, COTA)
     mostra = sum(len(x[0]) for x in esc.values())
-    res = [f"🗼 *TORRE DE CONTROLE · {hora}*\n📍 *{base}*\n_Express, {foto}_", f"📦 *Com a base agora: {fn(len(rows))}*", quadro(at)]
+    res = [f"🗼 *TORRE DE CONTROLE · {hora}*\n📍 *{base}*\n_Express, {foto}_"]
+    if antes:
+        n, seguem = len(antes["aj"]), sum(1 for r in at if codigo(r["w"]) in antes["aj"])
+        res.append(f"✅ *Desde as {antes['hora']}: {fn(n - seguem)} de {fn(n)} saíram da lista*\nContinuam abertos: {fn(seguem)}\nEntraram agora: {fn(len(at) - seguem)}")
+    res += [f"📦 *Com a base agora: {fn(len(rows))}*", quadro(at)]
     if perda:
         res.append(f"💸 Perda confirmada ou roubo: {fn(perda)} _(fora da cobrança)_")
     m = motoristas(at, 10)
@@ -129,28 +133,6 @@ def completa(base, hora, foto, rows, link):
         cab = f"📋 *AJ PARA RESOLVER · {base}*\n" + (f"_{fn(mostra)} de {fn(len(at))}. As demais estão na planilha da base._" if mostra < len(at) else f"_{pl(mostra, 'pacote', 'pacotes')}_")
         out.append(cab + "\n\n" + linhas_lista(esc))
     return out
-
-
-def parcial(base, hora, foto, rows, link, antes):
-    """antes = {"hora", "aj": set} do envio anterior de hoje, ou None."""
-    at = atencao(rows)
-    res = [f"🗼 *TORRE DE CONTROLE · {hora}*\n📍 *{base}*\n_Express, {foto}_"]
-    lista_de = at
-    if antes:
-        lista_de = [r for r in at if codigo(r["w"]) in antes["aj"]]
-        n = len(antes["aj"])
-        res.append(f"✅ *Desde as {antes['hora']}: {fn(n - len(lista_de))} de {fn(n)} saíram da lista*\nContinuam abertos: {fn(len(lista_de))}\nEntraram agora: {fn(len(at) - len(lista_de))}")
-    res.append(quadro(at))
-    m = motoristas(lista_de, 5)
-    if m:
-        res.append(m)
-    esc = escolher(lista_de, COTA_PARCIAL)
-    mostra = sum(len(x[0]) for x in esc.values())
-    if mostra:
-        res += [f"📋 *CONTINUAM ABERTOS*" + (f"\n_{fn(mostra)} de {fn(len(lista_de))}_" if mostra < len(lista_de) else ""), linhas_lista(esc)]
-    if rodape(link):
-        res.append(rodape(link))
-    return ["\n\n".join(res)]
 
 
 _CHAVE = [b"local"]
@@ -198,7 +180,7 @@ def montar(ds, hora, bases, link=None, antes=None):
             continue
         estado[b] = [codigo(r["w"]) for r in atencao(rows)]
         lk = (link or {}).get(b, "")
-        textos[b] = completa(b, hora, foto, rows, lk) if hora in ("9h", "15h") else parcial(b, hora, foto, rows, lk, (antes or {}).get(b))
+        textos[b] = completa(b, hora, foto, rows, lk, (antes or {}).get(b))
     return textos, estado
 
 
@@ -215,7 +197,7 @@ def main():
     _CHAVE[0] = hashlib.sha256(Path(os.environ["DRIVE_TOKEN"]).read_bytes()).digest()
     grupos, _ = R.ler_grupos(s)
     textos, estado = montar(ds, hora, grupos, links(s), ler_antes(agora, ds["gerado"]))
-    out = [{"base": b, "uf": b[:2], "grupo": grupos[b][0], "link": grupos[b][1], "texto": t, "continua": i < len(ts) - 1}
+    out = [{"base": b, "uf": b[:2], "grupo": grupos[b][0], "link": grupos[b][1], "texto": t, "todos": i == 0, "continua": i < len(ts) - 1}
            for b, ts in textos.items() for i, t in enumerate(ts)]
     if not out:
         lm.parar("torre de controle: nenhuma base com pacote no Express")

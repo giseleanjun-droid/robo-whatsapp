@@ -199,7 +199,13 @@ async function main() {
           if (r?.[0]?.exists) { mencoes.push(r[0].jid); break; }
         }
       }
-      const texto = mencoes.length ? mencoes.map((j) => "@" + j.split("@")[0]).join(" ") + "\n" + it.texto : it.texto;
+      // 29/12 (Gisele): it.todos = marca todo mundo do grupo, para a mensagem aparecer até para quem silenciou
+      if (it.todos) {
+        const g = await sock.groupMetadata(jid).catch(() => null);
+        for (const p of g?.participants || []) mencoes.push(p.id);
+        log(it.base, `@todos: ${mencoes.length} pessoas`);
+      }
+      const texto = it.todos ? "@todos\n" + it.texto : mencoes.length ? mencoes.map((j) => "@" + j.split("@")[0]).join(" ") + "\n" + it.texto : it.texto;
       // it.enquete = {nome, opcoes, varias}: manda a enquete (varias = pode marcar mais de uma opção) no lugar do texto
       if (it.enquete) await sock.sendMessage(jid, { poll: { name: it.enquete.nome, values: it.enquete.opcoes, selectableCount: it.enquete.varias ? 0 : 1 } });
       else if (it.imagem) await sock.sendMessage(jid, { image: fs.readFileSync(it.imagem), caption: it.texto });   // 24/12: imagens do HUB
