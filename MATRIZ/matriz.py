@@ -200,7 +200,7 @@ def aba_sla_diario(wb, S, carimbo):
     nomes = [("SLA Anjun %", "suc", "dem"), ("SLA Base %", "sucb", "demb"), ("📏 SLA Malha (km) %", "sucm", "demm"),
              ("🎵 TikTok SLA Anjun %", "suc_TIKTOK", "dem_TIKTOK"), ("🎵 TikTok SLA Base %", "sucb_TIKTOK", "demb_TIKTOK")]
     cont = [("Pacotes do dia SLA Anjun", "dem"), ("Entregue (Baixas)", "entregue"), ("Recebido", "recebido"),
-            ("Recebido após 09h (+1 dia SLA Base)", "recebido_apos9"),
+            ("Recebido após 09h", "recebido_apos9"),
             ("Chegou atrasado do dia", "chegou_atrasado"), ("Pacotes com problema", "problema")]
     for c in {x for _, a, b in nomes for x in (a, b)} | {b for _, b in cont}:
         if c not in d.columns:
@@ -236,7 +236,7 @@ def aba_sla_diario(wb, S, carimbo):
 
 
 def aba_entradas(wb, S, carimbo):
-    """Quanto chega na base DEPOIS das 09h (ganha +1 dia no SLA Base) — para cobrar transporte e HUB."""
+    """Quanto chega na base DEPOIS das 09h — para cobrar transporte e HUB."""
     e = S.get("entradas")
     if e is None or e.empty:
         return
@@ -244,7 +244,7 @@ def aba_entradas(wb, S, carimbo):
     ontem = (hoje - dt.timedelta(days=1)).day if hoje.day > 1 else None
     corte = f"{motor.HORA_CORTE:02d}h"
     ws = wb.create_sheet(f"🚚 ENTRADA APÓS {corte}")
-    _titulo(ws, f"🚚 PACOTES QUE ENTRARAM NA BASE A PARTIR DAS {corte} (ganham +1 dia no SLA Base) — por HUB e base", carimbo)
+    _titulo(ws, f"🚚 PACOTES QUE ENTRARAM NA BASE A PARTIR DAS {corte} — por HUB e base", carimbo)
     chave = ["uf", "hub", "base"]
     mes = e.groupby(chave)[["recebidos", "apos_corte"]].sum()
     on = e[e["dia"] == ontem].set_index(chave) if ontem else e.iloc[0:0].set_index(chave)
