@@ -8,7 +8,7 @@ on:
     # O agendador do GitHub às vezes PULA um horário (15/11 pulou o das 08:47). Por isso há 4 tentativas;
     # a primeira que enviar marca o dia como "enviado" e as outras não fazem nada (nunca manda 2 vezes).
     - cron: "47 11 * * *"     # 08:47 de Brasília
-    - cron: "13 12 * * *"     # 09:13
+    - cron: "24 12 * * *"     # 09:24 (depois da torre das 9h, para não derrubar o pré-alerta que está na fila)
     - cron: "41 12 * * *"     # 09:41
     - cron: "17 13 * * *"     # 10:17
     - cron: "0 0 * * *"       # 21:00 VIGIA: só confere se o WhatsApp continua conectado (não envia)

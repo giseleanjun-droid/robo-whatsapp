@@ -7,7 +7,7 @@ Usa _EXPRESS_BASES.json (tudo o que está na mão das bases, AJ por AJ, gravado 
 anterior. Entram na cobrança: vencidos e os que vencem hoje. Perda confirmada e roubo ficam fora (não há o que entregar).
 A lista é limitada (bases grandes passam de 2.000 AJ); a completa fica na planilha da base, cujo link vai na mensagem.
 
-Variáveis: DRIVE_TOKEN, PASTA_SLA, TURNO (AAAA-MM-DD_HHh), SO_BASES, GRUPO_TESTE (no teste aceita dado de até 12 h).
+Variáveis: DRIVE_TOKEN, PASTA_SLA, TURNO (AAAA-MM-DD_HHh ou AAAA-MM-DD-HHhMM), SO_BASES, GRUPO_TESTE (no teste aceita dado de até 12 h).
 Entrada/saída opcional: torre_estado.json (AJ do envio anterior, só como código embaralhado) -> torre_novo.json.
 Saída: mensagens.json. O log mostra só código de base e contagens.
 """
@@ -204,7 +204,7 @@ def montar(ds, hora, bases, link=None, antes=None):
 
 def main():
     s, agora = R.sessao(), dt.datetime.now(R.FUSO)
-    m = re.search(r"_(\d{2})h", os.environ.get("TURNO", ""))
+    m = re.search(r"[-_](\d{2})h", os.environ.get("TURNO", ""))
     hora = f"{int(m[1])}h" if m else ""
     if hora not in ("9h", "12h", "15h", "18h"):
         lm.parar("torre de controle: turno inválido (use AAAA-MM-DD_09h, _12h, _15h ou _18h)")
