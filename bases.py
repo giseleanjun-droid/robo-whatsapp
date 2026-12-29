@@ -180,7 +180,7 @@ def ler_devolucao(svc, pasta):
             return pd.DataFrame()
         t.columns = t.iloc[0]
         return t.iloc[1:].fillna("")
-    return {"quando": m.group(1), "outra": tab("🔄 NÃO PERTENCE À BASE"), "prazo": tab("⏰ DEVOLVER (PRAZO)")}
+    return {"quando": m.group(1), "outra": tab("🔄 NÃO PERTENCE À BASE"), "prazo": tab("⏰ DEVOLVER (PRAZO)"), "outro": tab("📍 EM OUTRO LUGAR")}
 
 
 def aba_devolucao(caminho, base, dev):
@@ -192,7 +192,10 @@ def aba_devolucao(caminho, base, dev):
     o = o[o.get("Base que recebeu (entrada)", "") == base] if len(o) else o
     p = dev["prazo"]
     p = p[p.get("Base", "") == base] if len(p) else p
-    if not len(o) and not len(p):
+    # 29/12 (Gisele): os pacotes DESTA base que foram parar em outro lugar (último bipe em outra base, HUB, transporte ou interceptado)
+    f = dev.get("outro")
+    f = f[f["Base dona (destino)"] == base] if f is not None and len(f) and "Base dona (destino)" in f.columns else []
+    if not len(o) and not len(p) and not len(f):
         return
     wb = load_workbook(caminho)
     ws = wb.create_sheet("🚨 DEVOLUÇÃO URGENTE", 0)
@@ -234,7 +237,20 @@ def aba_devolucao(caminho, base, dev):
             if str(r[1]).startswith(("VENCIDO", "INTERCEPTADO")):
                 for c in ws[ws.max_row]:
                     c.fill = roxo if str(r[1]).startswith("INTERCEPTADO") else vermelho
-    for col, w in zip("ABCDEFGHIJ", (20, 30, 13, 14, 20, 19, 22, 50, 36, 18)):
+    if len(f):
+        ws.append([])
+        ws.append([f"📍 PACOTES DE VOCÊS QUE ESTÃO EM OUTRO LUGAR · {len(f)} pacote(s) · só para vocês saberem onde estão: não são cobrados desta base"])
+        ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
+        cols = [("Número do Waybill", "Waybill"), ("Onde está (último bipe)", "Onde está (último bipe)"), ("Tipo", "Tipo"), ("Último bipe em", "Último bipe em"),
+                ("Quem bipou", "Quem bipou"), ("Dias vencido", "Dias vencido"), ("Status do Pacote", "Status"), ("Último rastreio", "Último rastreio"),
+                ("Cidade do destinatário", "Cidade")]
+        cols = [c for c in cols if c[0] in f.columns]
+        ws.append([c[1] for c in cols])
+        for c in ws[ws.max_row]:
+            c.font, c.fill = Font(bold=True), cinza
+        for r in f[[c[0] for c in cols]].itertuples(index=False):
+            ws.append(list(r))
+    for col, w in zip("ABCDEFGHIJ", (20, 30, 18, 17, 20, 19, 24, 50, 36, 18)):
         ws.column_dimensions[col].width = w
     for row in ws.iter_rows(min_row=5):
         for c in row:
