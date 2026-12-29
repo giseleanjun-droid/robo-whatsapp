@@ -98,6 +98,8 @@ def main():
         rows = [r for r in rows if int(T.codigo(r["w"])[:6], 16) % 5 >= 2]
     if not lista:
         lm.parar("resultado do dia: nenhuma torre foi enviada hoje, não há com o que comparar")
+    onde = T.onde_esta(rows)      # o que segue aberto em outro lugar não é desta base: fica fora da conta
+    lista = {b: x - T.alhures(onde, x, b) for b, x in lista.items()}
     por, pc = {}, {}
     for r in rows:
         por.setdefault(r["b"], []).append(r)

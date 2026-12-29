@@ -5,6 +5,8 @@ torre.py - TORRE DE CONTROLE por base (29/12, pedido da Gisele): só GO e DF.
 Usa _EXPRESS_BASES.json (tudo o que está na mão das bases, AJ por AJ, gravado pelo robô do HUB a partir da exportação do Express).
 Às 9h, 12h, 15h e 18h, sempre completa (29/12, Gisele: "sempre mantenha a longa"): resumo + lista (vence hoje, depois os vencidos mais
 antigos), com o que saiu da lista desde o envio anterior. A 1ª mensagem marca todos do grupo (@todos). Entram na cobrança: vencidos e os que vencem hoje. Perda confirmada e roubo ficam fora (não há o que entregar).
+29/12 (caso GO-W-D037): cada base é cobrada pelo que ELA bipou por último, não pelo destino. O que está em outra base vai para a outra base;
+HUB, transporte e interceptado saem da cobrança e aparecem só como informação para a base de destino.
 A lista é limitada (bases grandes passam de 2.000 AJ); a completa fica na planilha da base, cujo link vai na mensagem.
 
 Variáveis: DRIVE_TOKEN, PASTA_SLA, TURNO (AAAA-MM-DD_HHh ou AAAA-MM-DD-HHhMM), SO_BASES, GRUPO_TESTE (no teste aceita dado de até 12 h).
@@ -35,10 +37,22 @@ def expandir(ds):
     """Status do Express: 8 recebido na base, 9 em rota, 11 com problema, 29 armazenado. p = dias desde o prazo (positivo = vencido)."""
     C, D = ds["col"], ds["dic"]
     out = []
+
+    def local(i, s, destino):
+        """(base cobrada, motivo de estar fora do destino). Arquivo antigo, sem o último local: vale o destino."""
+        x = D["r"][C["r"][i]] if "r" in C else ""
+        if not x or x == destino:
+            return destino, ""
+        if re.match(r"^[A-Z]{2}-W-(?!H)", x):
+            return x, "base"
+        if s == 9:                       # em rota é sempre com a base, mesmo que o último registro seja de outro ponto
+            return destino, ""
+        return "", "inter" if x == "INTERCEPTADO" else "hub"
     for i in range(ds["n"]):
         f = D["f"][C["f"][i]]
-        s = C["s"][i]
-        out.append({"w": C["w"][i], "b": D["b"][C["b"][i]], "s": s, "p": C["p"][i], "m": D["m"][C["m"][i]], "t": D["t"][C["t"][i]] if s == 9 else "",
+        s, destino = C["s"][i], D["b"][C["b"][i]]
+        b, fora = local(i, s, destino)
+        out.append({"w": C["w"][i], "b": b, "d": destino, "fora": fora, "s": s, "p": C["p"][i], "m": D["m"][C["m"][i]], "t": D["t"][C["t"][i]] if s == 9 else "",
                     "f": f, "onde": "rota" if s == 9 else "anom" if s == 11 else "base", "perda": s == 11 and bool(re.match(r"perda confirmada|pacote roubado", f, re.I))})
     return out
 
@@ -76,7 +90,7 @@ def linhas_lista(esc):
             grupos.setdefault(chave, []).append(r)
         partes = []
         for cab in sorted(grupos, key=lambda c: (-max(r["p"] for r in grupos[c]), c.lower())):
-            corpo = [(f"🔴 {r['p']}d · " if r["p"] else "🟡 ") + f"{r['w']} · {r['m']}" for r in grupos[cab]]
+            corpo = [(f"🔴 {r['p']}d · " if r["p"] else "🟡 ") + f"{r['w']} · {r['m']}" + (f" · destino {r['d']}" if r["fora"] else "") for r in grupos[cab]]
             partes.append((cab + "\n" if k != "base" else "") + "\n".join(corpo))
         blocos.append(titulo + "\n\n" + "\n\n".join(partes))
     return "\n\n".join(blocos)
@@ -109,8 +123,19 @@ def rodape(link):
     return f"📎 *Lista completa na planilha da base* (aba 🚨 BACKLOG PACOTES):\n{link}" if link else ""
 
 
-def completa(base, hora, foto, rows, link, antes=None):
-    """antes = {"hora", "aj": set} do envio anterior de hoje, ou None."""
+def outro_lugar(vai):
+    """vai = pacotes com destino à base, em atenção, cujo último bipe foi em outro lugar. Só informação."""
+    if not vai:
+        return ""
+    q = lambda k: sum(1 for r in vai if r["fora"] == k)
+    return (f"ℹ️ *Com destino a vocês, mas em outro lugar: {fn(len(vai))}*" + "".join(f"\n{t}: {fn(q(k))}" for k, t in (("base", "Em outra base"), ("hub", "Em HUB ou transporte"), ("inter", "Interceptados")) if q(k))
+            + "\n_Fora da cobrança desta base._")
+
+
+def completa(base, hora, foto, rows, link, antes=None, vai=(), alhures=frozenset()):
+    """antes = {"hora", "aj": set} do envio anterior de hoje, ou None. alhures = códigos ainda abertos, mas fora desta base (não contam como resolvidos)."""
+    if antes:
+        antes = {**antes, "aj": antes["aj"] - alhures}
     at = atencao(rows)
     perda = sum(1 for r in rows if r["perda"])
     esc = escolher(at, COTA)
@@ -125,6 +150,11 @@ def completa(base, hora, foto, rows, link, antes=None):
     m = motoristas(at, 10)
     if m:
         res.append(m)
+    veio = sum(1 for r in at if r["fora"])
+    if veio:
+        res.append(f"🔁 *De outra base, com o último bipe aqui: {fn(veio)}*\nEnviem para a base certa ou respondam aqui onde estão.")
+    if outro_lugar(vai):
+        res.append(outro_lugar(vai))
     res += ["👉 *Prioridade agora*\n1. Entregar primeiro o que vence hoje\n2. Tirar da base os vencidos parados\n3. Tratar as anomalias mais antigas"]
     if rodape(link):
         res.append(rodape(link))
@@ -141,6 +171,15 @@ _CHAVE = [b"local"]
 def codigo(w):
     """AJ embaralhada com chave secreta: o estado fica no cache do repositório público e não pode ter AJ legível."""
     return hmac.new(_CHAVE[0], w.encode(), hashlib.sha256).hexdigest()[:14]
+
+
+def onde_esta(rows):
+    """{código da AJ: base que está com ela} de tudo que segue em atenção."""
+    return {codigo(r["w"]): r["b"] for r in atencao(rows)}
+
+
+def alhures(onde, cods, base):
+    return frozenset(c for c in cods if onde.get(c, base) != base)
 
 
 def ler_estado(agora):
@@ -173,9 +212,14 @@ def links(s):
 def montar(ds, hora, bases, link=None, antes=None):
     """{base: [textos]} e o estado {base: [códigos]} para o próximo envio."""
     foto = ds["gerado"][:5] + " às " + ds["gerado"][11:16]
-    por = {}
-    for r in expandir(ds):
+    todas = expandir(ds)
+    por, vai = {}, {}
+    for r in todas:
         por.setdefault(r["b"], []).append(r)
+    for r in atencao(todas):
+        if r["fora"]:
+            vai.setdefault(r["d"], []).append(r)
+    onde = onde_esta(todas)
     textos, estado = {}, {}
     for b in sorted(bases):
         rows = por.get(b)
@@ -183,7 +227,8 @@ def montar(ds, hora, bases, link=None, antes=None):
             continue
         estado[b] = [codigo(r["w"]) for r in atencao(rows)]
         lk = (link or {}).get(b, "")
-        textos[b] = completa(b, hora, foto, rows, lk, (antes or {}).get(b))
+        a = (antes or {}).get(b)
+        textos[b] = completa(b, hora, foto, rows, lk, a, vai.get(b, ()), alhures(onde, a["aj"], b) if a else frozenset())
     return textos, estado
 
 
