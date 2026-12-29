@@ -29,7 +29,7 @@ IDADE_MAX = 150          # minutos: dado mais velho que isso não é "agora"
 COTA = {"hoje": 60, "rota": 60, "base": 40, "anom": 30}      # AJ por seção na lista completa (a sobra passa para as outras)
 COTA_PARCIAL = {"hoje": 20, "rota": 25, "base": 15, "anom": 10}
 SEC = {"hoje": "🟡 *VENCEM HOJE*", "rota": "🏍️ *VENCIDOS COM MOTORISTA*", "base": "🏢 *VENCIDOS PARADOS NA BASE*", "anom": "⚠️ *VENCIDOS COM ANOMALIA*"}
-fn, pl, LINHA = R.fn, R.pl, R.LINHA
+fn, pl = R.fn, R.pl
 
 
 def expandir(ds):
@@ -80,7 +80,7 @@ def linhas_lista(esc):
             corpo = [(f"🔴 {r['p']}d · " if r["p"] else "🟡 ") + f"{r['w']} · {r['m']}" for r in grupos[cab]]
             partes.append((cab + "\n" if k != "base" else "") + "\n".join(corpo))
         blocos.append(titulo + "\n\n" + "\n\n".join(partes))
-    return f"\n\n{LINHA}\n".join(blocos)
+    return "\n\n".join(blocos)
 
 
 def quadro(at):
@@ -115,13 +115,13 @@ def completa(base, hora, foto, rows, link):
     perda = sum(1 for r in rows if r["perda"])
     esc = escolher(at, COTA)
     mostra = sum(len(x[0]) for x in esc.values())
-    res = [f"🗼 *TORRE DE CONTROLE · {hora}*\n📍 *{base}*\n_Express, {foto}_", LINHA, f"📦 *Com a base agora: {fn(len(rows))}*", quadro(at)]
+    res = [f"🗼 *TORRE DE CONTROLE · {hora}*\n📍 *{base}*\n_Express, {foto}_", f"📦 *Com a base agora: {fn(len(rows))}*", quadro(at)]
     if perda:
         res.append(f"💸 Perda confirmada ou roubo: {fn(perda)} _(fora da cobrança)_")
     m = motoristas(at, 10)
     if m:
-        res += [LINHA, m]
-    res += [LINHA, "👉 *Prioridade agora*\n1. Entregar primeiro o que vence hoje\n2. Tirar da base os vencidos parados\n3. Tratar as anomalias mais antigas"]
+        res.append(m)
+    res += ["👉 *Prioridade agora*\n1. Entregar primeiro o que vence hoje\n2. Tirar da base os vencidos parados\n3. Tratar as anomalias mais antigas"]
     if rodape(link):
         res.append(rodape(link))
     out = ["\n\n".join(res)]
@@ -134,7 +134,7 @@ def completa(base, hora, foto, rows, link):
 def parcial(base, hora, foto, rows, link, antes):
     """antes = {"hora", "aj": set} do envio anterior de hoje, ou None."""
     at = atencao(rows)
-    res = [f"🗼 *TORRE DE CONTROLE · {hora}*\n📍 *{base}*\n_Express, {foto}_", LINHA]
+    res = [f"🗼 *TORRE DE CONTROLE · {hora}*\n📍 *{base}*\n_Express, {foto}_"]
     lista_de = at
     if antes:
         lista_de = [r for r in at if codigo(r["w"]) in antes["aj"]]
@@ -143,11 +143,11 @@ def parcial(base, hora, foto, rows, link, antes):
     res.append(quadro(at))
     m = motoristas(lista_de, 5)
     if m:
-        res += [LINHA, m]
+        res.append(m)
     esc = escolher(lista_de, COTA_PARCIAL)
     mostra = sum(len(x[0]) for x in esc.values())
     if mostra:
-        res += [LINHA, f"📋 *CONTINUAM ABERTOS*" + (f"\n_{fn(mostra)} de {fn(len(lista_de))}_" if mostra < len(lista_de) else ""), linhas_lista(esc)]
+        res += [f"📋 *CONTINUAM ABERTOS*" + (f"\n_{fn(mostra)} de {fn(len(lista_de))}_" if mostra < len(lista_de) else ""), linhas_lista(esc)]
     if rodape(link):
         res.append(rodape(link))
     return ["\n\n".join(res)]
