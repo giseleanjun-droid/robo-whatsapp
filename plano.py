@@ -25,7 +25,7 @@ FUSO = ZoneInfo("America/Sao_Paulo")
 META = 95
 URL = os.environ.get("CENTRAL_URL") or ("https://script.google.com/macros/s/"
        "AKfycbwlnfXaFpRFrxnlmgFd5VxiGjtOrh_CGFCQA9zkNugRIEBsEpa94LCAu9kPM-7F10GW/exec")
-UFS = ["GO", "DF", "TO", "MT", "MS", "RO", "AC"]
+UFS = ["GO", "DF", "TO"]   # 29/12 (Gisele): plano de ação só nestes; antes ia para os 7 estados
 
 
 def ler_json(s, pasta, nome):
@@ -84,7 +84,7 @@ def main():
     out = []
     for r in g.to_dict("records"):
         base = str(r.get("base", "")).strip().upper()
-        # só bases de entrega dos 7 estados (fora HUB "-H", DIRETORIA e linhas de teste)
+        # só bases de entrega destes estados (fora HUB "-H", DIRETORIA e linhas de teste)
         if not re.match(r"^[A-Z]{2}-W-(?!H)", base) or base[:2] not in UFS or (so and base not in so):
             continue
         grupo, link = str(r.get(cg, "") or "").strip(), str(r.get(cl, "") or "").strip()

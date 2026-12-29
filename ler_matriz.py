@@ -104,10 +104,12 @@ def main():
                 grupos[b] = {"grupo": str(r.get(cg, "") or "").strip(), "link": str(r.get(cl, "") or "").strip()}
 
     so = set(os.environ.get("SO_BASES", "").upper().split())
+    # 29/12 (Gisele): a evolução da rodada das 18h08 (sai ~19h30) vai só para GO, DF e TO; a das 15h e a das 23h, para todos
+    ufs = {"GO", "DF", "TO"} if evol and rod.startswith("18h") else None
     out = []
     for r in msg.to_dict("records"):
         base = str(r.get("base", "")).strip().upper()
-        if not base or (so and base not in so):
+        if not base or (so and base not in so) or (ufs and base[:2] not in ufs):
             continue
         if grupos and base not in grupos:   # apagada da GRUPOS WHATSAPP = não envia (inativa, ou estado que não recebe)
             continue

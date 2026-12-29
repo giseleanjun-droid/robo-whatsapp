@@ -143,12 +143,15 @@ def codigo(w):
     return hmac.new(_CHAVE[0], w.encode(), hashlib.sha256).hexdigest()[:14]
 
 
-def ler_antes(agora, foto):
+def ler_estado(agora):
+    """O que a torre anterior de HOJE guardou, ou {}."""
     p = AQUI / "torre_estado.json"
-    if not p.exists():
-        return {}
-    e = json.loads(p.read_text(encoding="utf-8"))
-    if e.get("dia") != agora.strftime("%Y-%m-%d") or e.get("foto") == foto:   # de outro dia, ou o dado ainda é o mesmo: sem comparação
+    e = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    return e if e.get("dia") == agora.strftime("%Y-%m-%d") else {}
+
+
+def ler_antes(e, foto):
+    if not e or e.get("foto") == foto:   # sem envio hoje, ou o dado ainda é o mesmo: sem comparação
         return {}
     return {b: {"hora": e["hora"], "aj": set(x)} for b, x in e["bases"].items()}
 
@@ -196,13 +199,18 @@ def main():
         lm.parar(f"torre de controle: o dado do Express é de {ds['gerado']} (a rodada do HUB falhou ou atrasou). Confira o login do Express")
     _CHAVE[0] = hashlib.sha256(Path(os.environ["DRIVE_TOKEN"]).read_bytes()).digest()
     grupos, _ = R.ler_grupos(s)
-    textos, estado = montar(ds, hora, grupos, links(s), ler_antes(agora, ds["gerado"]))
+    textos, estado = montar(ds, hora, grupos, links(s), ler_antes(ler_estado(agora), ds["gerado"]))
     out = [{"base": b, "uf": b[:2], "grupo": grupos[b][0], "link": grupos[b][1], "texto": t, "todos": i == 0, "continua": i < len(ts) - 1}
            for b, ts in textos.items() for i, t in enumerate(ts)]
     if not out:
         lm.parar("torre de controle: nenhuma base com pacote no Express")
     (AQUI / "mensagens.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
-    (AQUI / "torre_novo.json").write_text(json.dumps({"dia": agora.strftime("%Y-%m-%d"), "hora": hora, "foto": ds["gerado"], "bases": estado}), encoding="utf-8")
+    # "lista" = tudo o que foi mandado para a base tratar hoje (9h, 12h e 15h); o resultado das 18h18 compara com ela
+    lista = {b: set(x) for b, x in (ler_estado(agora).get("lista") or {}).items()}
+    if hora != "18h":
+        for b, x in estado.items():
+            lista.setdefault(b, set()).update(x)
+    (AQUI / "torre_novo.json").write_text(json.dumps({"lista": {b: sorted(x) for b, x in lista.items()}, "dia": agora.strftime("%Y-%m-%d"), "hora": hora, "foto": ds["gerado"], "bases": estado}), encoding="utf-8")
     print(f"torre {hora}: {len(textos)} bases, {len(out)} mensagens, maior com {max(len(x['texto']) for x in out)} letras; dado de {idade:.0f} min atrás")
 
 
