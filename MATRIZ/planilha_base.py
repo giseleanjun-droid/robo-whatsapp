@@ -97,6 +97,12 @@ def aba_sla_resultados(wb, base, S, carimbo):
 
     _card(ws, 2, 1, f"SLA MÊS ANJUN\n{_pct(k['sla_a_mes'])}", _cor_sla(k["sla_a_mes"]))
     _card(ws, 2, 3, f"SLA MÊS BASE\n{_pct(k['sla_b_mes'])}", _cor_sla(k["sla_b_mes"]))
+    if k.get("ds_mes"):
+        _card(ws, 2, 5, f"🌅 SAIU ATÉ 10H DO DIA SEGUINTE\n{_pct(k['pct_ds'])}", _cor_sla(k["pct_ds"]))
+        _card(ws, 2, 7, f"🧱 NO PISO AGORA\n{int(k['ds_piso'])}", "F4CCCC" if k["ds_piso"] else "D9EAD3")
+        _card(ws, 2, 9, f"🏷️ COM O EMBARCADOR (fora do SLA)\n{int(k['criados'])}", "CFE2F3")
+    ws.cell(4, 1, "Como a conta é feita: mês até ontem · pedido criado fica fora do SLA · quem entrou na base após 09h ganha 1 dia no SLA Base, mas tem que "
+                  "sair para rota até as 10h do dia útil seguinte (aba 🌅 SAIR CEDO).").font = Font(size=9, italic=True, color="666666")
     # 17/12 (pedido da Gisele): nesta aba saem MALHA (km) e os cards/linhas SHEIN e TIKTOK (a dash continua com tudo;
     # nas listas de pacotes o embarcador continua colorido e os motoristas mantêm as colunas TIKTOK)
     lin = 5
@@ -124,7 +130,8 @@ def aba_sla_resultados(wb, base, S, carimbo):
     def taxa(a, b, x):
         return (g(a, x) / g(b, x)) if g(b, x) else None
     linhas = [["SLA Anjun %"] + [taxa("suc", "dem", x) for x in dias],
-              ["SLA Base %"] + [taxa("sucb", "demb", x) for x in dias]]
+              ["SLA Base %"] + [taxa("sucb", "demb", x) for x in dias],
+              ["🌅 Entrou após 09h: saiu até 10h do dia seguinte %"] + [taxa("ds_ok", "ds", x) for x in dias]]
     n_pct = len(linhas)
     for rot, c in [("Pacotes do dia SLA Anjun", "dem"), ("Não entregues SLA Anjun", None), ("Entregue (Baixas)", "entregue"),
                    ("Recebido", "recebido"), (f"Recebido após {motor.HORA_CORTE:02d}h", "recebido_apos9"),
@@ -165,6 +172,30 @@ def aba_sla_resultados(wb, base, S, carimbo):
     ws.column_dimensions["A"].width = 30
     for j in range(2, 40):
         ws.column_dimensions[get_column_letter(j)].width = 12
+
+
+def aba_sair_cedo(wb, base, S, carimbo):
+    """🌅 AJ que entraram na base a partir das 09h e ainda não saíram para rota: as que passaram das 10h do dia seguinte primeiro."""
+    l = S.get("piso")
+    if l is None:   # dados gravados antes de 29/12
+        return
+    l = l[l["base"] == base].sort_values(["piso", "entrada"], ascending=[False, True])
+    ws = wb.create_sheet("🌅 SAIR CEDO")
+    ws.sheet_view.showGridLines = False
+    n1 = int((l["piso"] == 1).sum())
+    ws.cell(1, 1, f"{carimbo}  ·  🧱 {n1} no piso (já passou das 10h do dia seguinte) · ⏰ {len(l) - n1} para sair até as 10h").font = Font(size=9, bold=True)
+    if l.empty:
+        ws.cell(3, 1, "Zerado! ✅")
+        return
+    x = l.assign(sit=l["piso"].map({1: "🧱 NO PISO: SAIR JÁ", 0: "⏰ SAIR ATÉ AS 10H"}))[
+        ["sit", "waybill", "cidade", "emb", "entrada", "limite", "prazo_b", "dias", "status", "motivo"]]
+    x.columns = ["SITUAÇÃO", "Waybill", "Cidade", "Embarcador", "Entrou na base", "Tem que sair até", "SLA Base", "Dias na base", "Status", "Motivo"]
+    _escrever(ws, x, formatos={"Entrou na base": F_DATA_H, "Tem que sair até": F_DATA_H, "SLA Base": F_DATA_H},
+              larguras={"SITUAÇÃO": 22, "Waybill": 20, "Cidade": 22, "Motivo": 32, "Status": 24})
+    n = len(x) + 2
+    _centralizar(ws, 3, n, len(x.columns))
+    _texto_regras(ws, f"A3:A{n}", [("NO PISO", "CC0000", BRANCO), ("SAIR ATÉ", "FF9900", None)])
+    _tiktok_vermelho(ws, list(x.columns), n)
 
 
 def aba_sla_pacotes(wb, base, S, carimbo):
@@ -360,6 +391,7 @@ def gerar(base, S, B, destino, anterior=None):
     carimbo = f"📅 SLA atualizado {S['hoje']:%d/%m %H:%M} · Backlog atualizado {B['hoje']:%d/%m %H:%M}"
     wb = Workbook()
     aba_sla_resultados(wb, base, S, carimbo)
+    aba_sair_cedo(wb, base, S, carimbo)
     aba_sla_pacotes(wb, base, S, carimbo)
     aba_bl_resultados(wb, base, B, carimbo)
     aba_bl_pacotes(wb, base, B, carimbo, anterior)
