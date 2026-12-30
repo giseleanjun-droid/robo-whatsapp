@@ -64,6 +64,32 @@ def aba(sessao, fid, nome, intervalo=None, cabecalho=1):
     return pd.read_csv(io.BytesIO(r.content), dtype=str, keep_default_na=False, header=0 if cabecalho else None)
 
 
+def juntar(s, pasta, rod, ref, agora):
+    """30/12 (Gisele): uma mensagem só. 16h (rodada 14h08) = evolução + reforço da devolução; 23h (rodada 22h08) = resultado do dia
+    da torre (GO e DF) + evolução. {base: {antes, depois, todos}}. Se a parte extra não estiver pronta, a evolução sai sozinha."""
+    nota = ""
+    out = {}
+    try:
+        if rod.startswith("14h"):
+            import aviso
+            out = {b: {"depois": t} for b, t in aviso.reforco(s, pasta, ref.strftime("%Y-%m-%d")).items()}
+            nota = "" if out else "reforço da devolução não entrou: sem levantamento de hoje"
+        elif rod.startswith("22h"):
+            import resultado
+            out = {x["base"]: {"antes": x["texto"], "depois": x["perguntas"], "todos": x["todos"]}
+                   for x in resultado.levantar(s, agora, ref, "FECHAMENTO DO DIA")}
+    except SystemExit:
+        m = AQUI / "motivo.txt"
+        nota = m.read_text(encoding="utf-8") if m.exists() else "parte extra não montada"
+        m.unlink(missing_ok=True)
+    except Exception as ex:
+        nota = f"parte extra não montada ({type(ex).__name__})"
+    print(f"junto com a evolução: {len(out)} bases" + (f" · ATENÇÃO: {nota}" if nota else ""))
+    if nota:
+        (AQUI / "nota.txt").write_text(nota, encoding="utf-8")
+    return out
+
+
 def main():
     cred = service_account.Credentials.from_service_account_file(os.environ["DRIVE_TOKEN"], scopes=ESCOPO)
     s = AuthorizedSession(cred)
@@ -72,7 +98,7 @@ def main():
     if not fid:
         parar(f"planilha '{NOME_MATRIZ}' não encontrada")
 
-    # MODO=evolucao: aba "📈 EVOLUÇÃO" (rodadas 14h18 / 19h11 / 23h23). TURNO = "<rodada>_<dd-mm>", ex.: 14h18_30-11
+    # MODO=evolucao: aba "📈 EVOLUÇÃO" (rodadas 14h08 -> mensagem das 16h, e 22h08 -> fechamento das 23h). TURNO = "<rodada>_<dd-mm>", ex.: 14h18_30-11
     evol = os.environ.get("MODO", "").lower() == "evolucao"
     nome_aba = "📈 EVOLUÇÃO" if evol else "📲 WHATSAPP"
     # carimbo "SLA: 15/11 04:12 · Backlog: ..." (evolução: "RODADA: 14h18 · 30/11 · SLA: ...") na 1ª linha da aba
@@ -82,7 +108,15 @@ def main():
     if evol:
         rod, _, dia = os.environ.get("TURNO", "").partition("_")
         esperado = f"RODADA: {rod} · {dia.replace('-', '/')}"
-        if not rod or not dia or (esperado not in carimbo and os.environ.get("IGNORAR_DATA") != "1"):
+        ano = dt.datetime.now(ZoneInfo("America/Sao_Paulo"))
+        try:
+            ref = ano.replace(day=1, month=int(dia[3:5])).replace(day=int(dia[:2]))
+            ref = ref.replace(year=ref.year - 1) if ref > ano + dt.timedelta(days=1) else ref      # rodada de 31/12 que termina já em janeiro
+        except ValueError:
+            parar(f"turno da evolução inválido: {rod}_{dia}")
+        sem_evol = esperado not in carimbo and os.environ.get("IGNORAR_DATA") != "1"
+        extra = juntar(s, pasta, rod, ref, ano) if rod and dia else {}
+        if not rod or not dia or (sem_evol and not extra):
             parar(f"a evolução da rodada {rod or '?'} de {dia or '?'} ainda não foi publicada. Carimbo: {carimbo.strip()[:80] or 'vazio'}")
     elif f"SLA: {hoje}" not in carimbo and os.environ.get("IGNORAR_DATA") != "1" and not so_dir:
         parar(f"a matriz não é de hoje ({hoje}). Carimbo encontrado: {carimbo.strip()[:80] or 'vazio'}")
@@ -104,8 +138,8 @@ def main():
                 grupos[b] = {"grupo": str(r.get(cg, "") or "").strip(), "link": str(r.get(cl, "") or "").strip()}
 
     so = set(os.environ.get("SO_BASES", "").upper().split())
-    # 29/12 (Gisele): a evolução da rodada das 18h08 (sai ~19h30) vai só para GO, DF e TO; a das 15h e a das 23h, para todos
-    ufs = {"GO", "DF", "TO"} if evol and rod.startswith("18h") else None
+    # 30/12 (Gisele): evolução só para GO, DF e TO (o boletim da manhã continua para todos)
+    ufs = {"GO", "DF", "TO"} if evol else None
     out = []
     for r in msg.to_dict("records"):
         base = str(r.get("base", "")).strip().upper()
@@ -114,8 +148,14 @@ def main():
         if grupos and base not in grupos:   # apagada da GRUPOS WHATSAPP = não envia (inativa, ou estado que não recebe)
             continue
         g = grupos.get(base, {})
-        out.append({"base": base, "uf": base[:2], "grupo": g.get("grupo", ""), "link": g.get("link", ""),
-                    "texto": str(r.get(col_txt, ""))})
+        x = {"base": base, "uf": base[:2], "grupo": g.get("grupo", ""), "link": g.get("link", ""), "texto": str(r.get(col_txt, ""))}
+        if evol:
+            e = extra.get(base, {})
+            x["texto"] = "\n\n━━━━━━━━━━━━\n\n".join(t for t in (e.get("antes"), "" if sem_evol else x["texto"].strip(), e.get("depois")) if t)
+            x["todos"] = bool(e.get("todos"))
+            if not x["texto"]:
+                continue
+        out.append(x)
     # resumo da DIRETORIA: linha "DIRETORIA" na planilha GRUPOS WHATSAPP (se falhar, as bases saem normalmente)
     g = grupos.get("DIRETORIA")
     if not evol and g and (g.get("grupo") or g.get("link")) and (not so or "DIRETORIA" in so):

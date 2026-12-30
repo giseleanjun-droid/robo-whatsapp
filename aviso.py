@@ -21,6 +21,26 @@ from google.oauth2 import service_account
 import ler_matriz as lm
 
 AQUI = Path(__file__).resolve().parent
+UFS = ("GO", "DF", "TO")   # 30/12 (Gisele): devolução só para GO, DF e TO
+
+
+def reforco(s, pasta, dia):
+    """{base: texto curto da devolução de `dia` (AAAA-MM-DD)} para entrar na mensagem única das 16h; {} se não há levantamento do dia."""
+    fid = lm.achar(s, pasta, os.environ.get("AVISO_PLANILHA", "Devolução de pacotes - bases"))
+    if not fid:
+        return {}
+    m = lm.aba(s, fid, "📲 MENSAGENS")
+    m.columns = [lm.norm(c) for c in m.columns]
+    out = {}
+    for b, d, t in zip(m["base"].astype(str), m["data"].astype(str), m["mensagem"].astype(str)):
+        b = b.strip().upper()
+        itens = [x for x in t.split("\n") if x.startswith(("🟣", "🔄 *", "🟠", "🔴")) and "DEVOLUÇÃO DE PACOTES" not in x]
+        if d[:10] != dia or b[:2] not in UFS or not itens:
+            continue
+        out[b] = ("⏰ *REFORÇO DA DEVOLUÇÃO – DEVOLVAM HOJE*\nEstes pacotes ainda constam na base de vocês e precisam voltar ao HUB:\n\n"
+                  + "\n".join(itens) + "\n\n📋 As AJs estão na planilha da base, aba *🚨 DEVOLUÇÃO URGENTE*.\n"
+                  "📦 Ao devolver, *bipem a saída* para o HUB. Pacote parado vira *extravio* e *perda para a base*.")
+    return out
 
 
 def main():
@@ -62,7 +82,7 @@ def main():
     out = []
     for base, texto in sorted(textos.items()):
         base = base.strip().upper()
-        if so and base not in so:
+        if (so and base not in so) or base[:2] not in UFS:
             continue
         g = grupos.get(base, {})
         out.append({"base": base, "uf": base[:2], "grupo": g.get("grupo", ""), "link": g.get("link", ""), "texto": texto})

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-resultado.py - RESULTADO DO DIA da torre de controle (29/12, pedido da Gisele): 18h18, bases de GO e DF, marcando todos do grupo.
+resultado.py - RESULTADO DO DIA da torre de controle (29/12, pedido da Gisele; 30/12: saiu das 18h18 e entra no fechamento das 23h, junto com a evolução), bases de GO e DF, marcando todos do grupo.
 
-Compara o que foi mandado para a base tratar hoje (torres das 9h, 12h e 15h, guardado em torre_estado.json) com o Express de agora:
+Compara o que foi mandado para a base tratar hoje (torres das 9h, 12h, 15h e 18h, guardado em torre_estado.json) com o Express de agora:
 quanto saiu da lista, quanto continua aberto, e o que cada motorista cobrado no SRM (_COBRANCA_DIA.json, cobrar.py) ainda tem.
 Termina com as perguntas para a base responder no grupo.
 
@@ -38,17 +38,17 @@ def motoristas(cob, abertos):
     return sorted(((n, *v) for n, v in g.items()), key=lambda x: (-x[2], -x[1], x[0].lower()))
 
 
-def montar(base, foto, rows, lista, cob, abertos_geral):
-    """lista = códigos das AJ mandadas hoje para esta base."""
+def partes(base, foto, rows, lista, cob, abertos_geral, titulo="RESULTADO DO DIA · TORRE DE CONTROLE"):
+    """(resultado, perguntas ou ""); lista = códigos das AJ mandadas hoje para esta base."""
     seguem = [r for r in T.atencao(rows) if T.codigo(r["w"]) in lista]
     n, ab = len(lista), len(seguem)
     q = lambda k: sum(1 for r in seguem if r["onde"] == k and not r["dev"])
     dev = sum(1 for r in seguem if r["dev"])
     hoje = sum(1 for r in seguem if r["p"] == 0 and not r["dev"])
     saiu = n - ab
-    res = [f"📊 *RESULTADO DO DIA · TORRE DE CONTROLE*\n📍 *{base}*\n_Express, {foto}_", "Olá, pessoal, boa noite!"]
+    res = [f"📊 *{titulo}*\n📍 *{base}*\n_Express, {foto}_", "Olá, pessoal, boa noite!"]
     if not ab:
-        return "\n\n".join(res + [f"✅ Todos os *{fn(n)}* pacotes enviados hoje para tratar saíram da lista. Parabéns pelo trabalho! 👏"])
+        return "\n\n".join(res + [f"✅ Todos os *{fn(n)}* pacotes enviados hoje para tratar saíram da lista. Parabéns pelo trabalho! 👏"]), ""
     res.append("Este é o resultado das cobranças de hoje:\n"
                f"📋 Enviados para tratar: *{fn(n)}*\n✅ Saíram da lista: *{fn(saiu)}* ({R.fp(saiu, n)})\n🔴 Continuam abertos: *{fn(ab)}*")
     res.append("*Onde estão os que continuam abertos*\n"
@@ -63,22 +63,21 @@ def montar(base, foto, rows, lista, cob, abertos_geral):
         res.append("🏍️ *Falem com estes motoristas*\n" + "\n".join(ls) + (f"\n_e mais {fn(len(pend) - MAX_MOT)}_" if len(pend) > MAX_MOT else ""))
     evol = "não houve evolução" if not saiu else "houve pouca evolução" if saiu < 0.5 * n else "ainda ficaram pacotes sem solução"
     falta = "Os pacotes do dia e o backlog ainda não foram zerados." if hoje and ab > hoje else "Os pacotes do dia ainda não foram zerados." if hoje else "O backlog ainda não foi zerado."
-    res.append(f"{falta} Gostaria de entender o que aconteceu. *Respondam aqui no grupo, por favor:*\n"
+    return "\n\n".join(res), (f"{falta} Gostaria de entender o que aconteceu. *Respondam aqui no grupo, por favor:*\n"
                f"1. Por que {evol}?\n"
                + ("2. Os motoristas tiveram algum problema para entregar ou dar baixa?\n" if pend else "2. Houve algum problema para entregar ou dar baixa?\n")
                + "3. Qual é o plano de ação para resolver, quem é o responsável e até quando?")
-    return "\n\n".join(res)
 
 
-def main():
-    s, agora = R.sessao(), dt.datetime.now(R.FUSO)
+def levantar(s, agora, dia, titulo="RESULTADO DO DIA · TORRE DE CONTROLE"):
+    """[{base, texto, perguntas, aviso...}] do `dia` (data), só bases que receberam torre. Usado também no fechamento das 23h (ler_matriz.py)."""
     teste = bool(os.environ.get("GRUPO_TESTE"))
     ds = R.ler_manifesto(s, T.ARQ)
     idade = (agora - dt.datetime.strptime(ds["gerado"], "%d/%m/%Y %H:%M").replace(tzinfo=R.FUSO)).total_seconds() / 60
     if idade > (720 if teste else T.IDADE_MAX):
         lm.parar(f"resultado do dia: o dado do Express é de {ds['gerado']} (a rodada do HUB falhou ou atrasou). Confira o login do Express")
     T._CHAVE[0] = hashlib.sha256(Path(os.environ["DRIVE_TOKEN"]).read_bytes()).digest()
-    lista = {b: set(x) for b, x in (T.ler_estado(agora).get("lista") or {}).items()}
+    lista = {b: set(x) for b, x in (T.ler_estado(dia).get("lista") or {}).items()}
     foto = ds["gerado"][:5] + " às " + ds["gerado"][11:16]
     rows = T.expandir(ds)
     try:
@@ -86,7 +85,7 @@ def main():
     except Exception as ex:
         print("registro da cobrança não lido:", type(ex).__name__)
         c = {}
-    cob = c.get("aj") or {} if c.get("dia") == agora.strftime("%Y-%m-%d") else {}
+    cob = c.get("aj") or {} if c.get("dia") == dia.strftime("%Y-%m-%d") else {}
     grupos, _ = R.ler_grupos(s)
     aviso = ""
     if teste and not cob:      # EXEMPLO: "resolve" 2 de cada 5 pacotes de agora
@@ -107,12 +106,24 @@ def main():
     for w, x in cob.items():
         pc.setdefault(x[0], {})[w] = x
     geral = {r["w"]: r for r in T.atencao(rows)}
-    out = [{"base": b, "uf": b[:2], "grupo": grupos[b][0], "link": grupos[b][1], "todos": not aviso, "continua": False,
-            "texto": aviso + montar(b, foto, por.get(b, []), lista[b], pc.get(b, {}), geral)} for b in sorted(grupos) if lista.get(b)]
+    out = []
+    for b in sorted(grupos):
+        if lista.get(b):
+            t, p = partes(b, foto, por.get(b, []), lista[b], pc.get(b, {}), geral, titulo)
+            out.append({"base": b, "uf": b[:2], "grupo": grupos[b][0], "link": grupos[b][1], "todos": not aviso, "continua": False, "texto": aviso + t, "perguntas": p})
     if not out:
         lm.parar("resultado do dia: nenhuma base com lista enviada hoje")
-    (AQUI / "mensagens.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     print(f"resultado do dia: {len(out)} bases, {len(cob)} pacotes cobrados no registro, maior com {max(len(x['texto']) for x in out)} letras; dado de {idade:.0f} min atrás")
+    return out
+
+
+def main():
+    agora = dt.datetime.now(R.FUSO)
+    out = levantar(R.sessao(), agora, agora)
+    for x in out:
+        x["texto"] += "\n\n" + x.pop("perguntas") if x["perguntas"] else ""
+        x.pop("perguntas", None)
+    (AQUI / "mensagens.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
 
 
 if __name__ == "__main__":

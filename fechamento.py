@@ -176,7 +176,8 @@ window.google = { script: { run: { withSuccessHandler: ok => ({ withFailureHandl
                 grupos[b] = {"grupo": str(x.get(cg, "") or "").strip(), "link": str(x.get(cl, "") or "").strip()}
     so = set(os.environ.get("SO_BASES", "").upper().split())
     bases = sorted(b for b in set(cm.index) | set(perM.index) if b not in hubs and re.match(r"^[A-Z]{2}-[A-Z]-", b))
-    bases = [b for b in bases if (not so or b in so) and (not grupos or b in grupos)]
+    # 30/12 (Gisele): só o boletim da manhã vai para todos os estados; o fechamento do mês, só GO, DF e TO
+    bases = [b for b in bases if (not so or b in so) and b[:2] in ("GO", "DF", "TO") and (not grupos or b in grupos)]
 
     # posição no estado (SLA Anjun, bases com 50+ pacotes)
     rank = {}

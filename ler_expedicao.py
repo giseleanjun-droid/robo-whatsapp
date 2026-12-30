@@ -25,6 +25,7 @@ from ler_matriz import achar, aba, norm, parar, ESCOPO, NOME_GRUPOS
 AQUI = Path(__file__).resolve().parent
 NOME_MSG = "_EXPEDICAO_MSG.json"
 NOME_AGORA = "_EXPEDICAO_AGORA.json"
+UFS = ("GO", "DF", "TO")   # 30/12 (Gisele): só o boletim da manhã vai para todos os estados
 
 
 def sem_novidade(motivo):
@@ -86,7 +87,7 @@ def main():
     out = []
     for it in m.get("itens", []):
         base = str(it.get("base", "")).strip().upper()
-        if not base or (so and base not in so):   # o Painel HUB já só manda base com expedição ou pendente de 3+ dias
+        if not base or base[:2] not in UFS or (so and base not in so):   # o Painel HUB já só manda base com expedição ou pendente de 3+ dias
             continue
         if grupos and base not in grupos:
             continue
