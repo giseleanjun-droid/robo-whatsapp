@@ -45,6 +45,7 @@ const TESTE_BASE = (process.env.TESTE_BASE || "GO-W-D041").trim().toUpperCase();
 const JANELA_H = 6;                  // mensagens mais velhas que isso são ignoradas
 const MAX_AJ = 100;                 // por pedido (a consulta do Express traz 100 por página)
 const MAX_PROD = 30;                // produto: é uma consulta por AJ, então o limite é menor
+const PAUSA_PROD = Number(process.env.ATEND_PAUSA_PROD || 1500);   // entre um produto e outro (30/12: 0,4 s era rápido demais para o Express)
 const ATUALIZA = (process.env.ATEND_ATUALIZA || "").trim().toLowerCase() === "sim";
 const soAtualiza = (base) => ATUALIZA && !String(base).startsWith("GO-");   // DF e MT: não dá para escolher a base
 const EXPRESS = "https://newmanage.anjunexpress.com";
@@ -100,19 +101,28 @@ async function avisarLogin() {
   await emailLogin(f).catch((e) => log("aviso de login:", e.message));
   await paraMim(`⏰ O login do SRM e do Express vence às *${dataBR(vence)}* (${f === "2h" ? "faltam 2 horas" : "faltam 30 minutos"}). Se já renovou, ignore.`).catch(() => {});
 }
+// 30/12: o Express às vezes recusa por excesso de consultas ("demasiado frequentes") ou cai (5xx). Não é erro do pedido:
+// espera e tenta de novo; se continuar, o pedido volta para a fila (até 3 vezes) em vez de se perder.
+class Passageiro extends Error {}
+const RX_FREQ = /frequente|frequent|频繁/i;
+const ESPERAS_FREQ = (process.env.ATEND_ESPERAS_FREQ || "20000,45000,90000").split(",").map(Number);
 let TOKEN;
 async function ex(caminho, corpo, tentativas = 2, metodo = "POST") {
   TOKEN ??= lerToken();
-  for (let t = 1; ; t++) {
+  for (let t = 1, freq = 0; ; t++) {
     const r = await fetch(EXPRESS + caminho, {
       method: metodo, body: metodo === "GET" ? undefined : JSON.stringify(corpo ?? {}),
       headers: { token: TOKEN, "content-type": "application/json", accept: "application/json, text/plain, */*", "accept-language": "pu",
                  origin: "https://manage.anjunexpress.com", referer: "https://manage.anjunexpress.com/" },
     });
     if (r.status === 401 || r.status === 403) throw new SessaoExpirada("HTTP " + r.status);
-    if (r.status >= 500) { if (t < tentativas) { await espera(5000); continue; } throw new Error(`Express HTTP ${r.status}`); }
+    if (r.status >= 500) { if (t < tentativas) { await espera(5000); continue; } throw new Passageiro(`Express HTTP ${r.status}`); }
     const j = await r.json();
     if (j.code === 401 || j.code === 403 || (String(j.msg || "").toLowerCase().includes("token") && j.code !== 200)) throw new SessaoExpirada(String(j.msg));
+    if (j.code !== 200 && RX_FREQ.test(String(j.msg || ""))) {
+      if (freq < ESPERAS_FREQ.length) { log(`Express pediu calma: espera ${ESPERAS_FREQ[freq] / 1000}s`); await espera(ESPERAS_FREQ[freq++]); t--; continue; }
+      throw new Passageiro(`Express: ${j.msg}`);
+    }
     if (j.code !== 200) throw new Error(`Express: ${j.msg}`);
     return j.data;
   }
@@ -380,7 +390,7 @@ async function produtos(base, jid, ajs, m) {   // o que tem no pacote (só nome 
     const d = await ex(`/admin/orderWaybill/${r.id}`, null, 2, "GET");
     const itens = (d?.orderItemList || []).filter((i) => i.name).map((i) => `${i.quantity || 1}x ${String(i.name).replace(/\s+/g, " ").trim().slice(0, 150)}`);
     linhas.push(`• ${aj}: ${itens.length ? itens.slice(0, 8).join("; ") + (itens.length > 8 ? ` e mais ${itens.length - 8}` : "") : "o Express não informa o produto"}`);
-    await espera(400);
+    await espera(PAUSA_PROD);
   }
   const resto = ajs.length - lista.length;
   await enviar(jid, { text: `📦 *Produto do pedido*\n\n${linhas.join("\n")}${resto > 0 ? `\n\n⚠️ Consulto até ${MAX_PROD} por vez. Mandem as outras ${resto} em um novo pedido.` : ""}` }, m);
@@ -710,6 +720,7 @@ async function main() {
   // ATEND_JANELA_MIN (variável do repositório): pula a fila atrasada, só atende o que tem menos de N minutos
   const limite = agora() - (Number(process.env.ATEND_JANELA_MIN || 0) ? Number(process.env.ATEND_JANELA_MIN) * 60e3 : JANELA_H * 3600e3);
   let feitos = 0, erroSessao = null;
+  const depois = [], repetidos = new Map();   // pedidos que o Express não respondeu, para refazer daqui a pouco
   // os da fila (sessão do Express tinha caído) vão primeiro
   const fila = st.fila.splice(0);
   const refazer = Number(process.env.ATEND_REFAZER_MIN || 0) * 60e3;
@@ -724,6 +735,7 @@ async function main() {
   for (let volta = 0; ; volta++) {
     await avisarLogin().catch((e) => log("aviso de login:", e.message));
     const msgs = volta === 0 ? [...fila.map((f) => f.m), ...lote(recebidas.splice(0))] : lote(recebidas.splice(0));
+    for (let i = depois.length - 1; i >= 0; i--) if (agora() >= depois[i].quando) msgs.unshift(depois.splice(i, 1)[0].m);
     if (!msgs.length) {
       if (agora() >= fim) { if (volta >= 3 || !fim) break; await espera(4000); continue; }
       // O WhatsApp não entrega mensagem ao vivo para este aparelho (fica "offline" para não calar o celular
@@ -778,6 +790,16 @@ async function main() {
           log(`login do Express vencido: pedido guardado na fila (${mapa.get(jid) || "canal"})`);
           continue;
         }
+        // só pedido de grupo e só consulta que o Express não respondeu; comando da Gisele não repete sozinho
+        const vez = (repetidos.get(m.key.id) || 0) + 1;
+        if (e instanceof Passageiro && mapa.has(jid) && vez <= 3) {
+          repetidos.set(m.key.id, vez);
+          if (ctx.aguardo) (st.aguardo ??= {})[chave] = { ...ctx.aguardo, ts: agora() };
+          for (const [k, p] of Object.entries(ctx.perguntas)) st.perguntas[k] ??= p;
+          depois.push({ m, quando: agora() + vez * 120e3 });
+          log(`Express não respondeu (${mapa.get(jid)}): tenta de novo em ${vez * 2} min`);
+          continue;
+        }
         log("erro ao atender:", e.message);
         await paraMim(`⚠️ Não consegui concluir o comando "${texto.slice(0, 40)}": ${e.message}`).catch(() => {});
       }
@@ -795,6 +817,7 @@ async function main() {
     await emailLogin("venceu").catch(() => {});
     await paraMim("⚠️ Atendimento dos grupos: a sessão do Express venceu. Faça o login (ENTRAR_SRM_E_EXPRESS) para eu responder os pedidos que estão na fila.").catch(() => {});
   }
+  for (const d of depois.splice(0)) st.fila.push({ m: d.m, ts: agora() });   // a rodada acabou antes: a próxima atende
   log(`FIM: ${feitos} mensagem(ns) tratada(s)${erroSessao ? " · sessão do Express vencida (fila: " + st.fila.length + ")" : ""}`);
   gravarEstado();
   await espera(3000);
