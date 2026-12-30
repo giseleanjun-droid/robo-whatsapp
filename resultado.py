@@ -42,8 +42,9 @@ def montar(base, foto, rows, lista, cob, abertos_geral):
     """lista = códigos das AJ mandadas hoje para esta base."""
     seguem = [r for r in T.atencao(rows) if T.codigo(r["w"]) in lista]
     n, ab = len(lista), len(seguem)
-    q = lambda k: sum(1 for r in seguem if r["onde"] == k)
-    hoje = sum(1 for r in seguem if r["p"] == 0)
+    q = lambda k: sum(1 for r in seguem if r["onde"] == k and not r["dev"])
+    dev = sum(1 for r in seguem if r["dev"])
+    hoje = sum(1 for r in seguem if r["p"] == 0 and not r["dev"])
     saiu = n - ab
     res = [f"📊 *RESULTADO DO DIA · TORRE DE CONTROLE*\n📍 *{base}*\n_Express, {foto}_", "Olá, pessoal, boa noite!"]
     if not ab:
@@ -51,7 +52,7 @@ def montar(base, foto, rows, lista, cob, abertos_geral):
     res.append("Este é o resultado das cobranças de hoje:\n"
                f"📋 Enviados para tratar: *{fn(n)}*\n✅ Saíram da lista: *{fn(saiu)}* ({R.fp(saiu, n)})\n🔴 Continuam abertos: *{fn(ab)}*")
     res.append("*Onde estão os que continuam abertos*\n"
-               f"🏍️ Com motorista: {fn(q('rota'))}\n🏢 Na base: {fn(q('base'))}\n⚠️ Com anomalia: {fn(q('anom'))}\n🟡 Vencem hoje: {fn(hoje)}\n🔴 Já vencidos: {fn(ab - hoje)}")
+               f"🏍️ Com motorista: {fn(q('rota'))}\n🏢 No piso da base: {fn(q('base'))}\n⚠️ Com anomalia: {fn(q('anom'))}\n🔄 Para devolver ao HUB: {fn(dev)}\n\n*Dos que são para entregar*\n🟡 Vencem hoje: {fn(hoje)}\n🔴 Já vencidos: {fn(ab - dev - hoje)}")
     M = motoristas(cob, abertos_geral)
     pend = [m for m in M if m[2]]
     if M:

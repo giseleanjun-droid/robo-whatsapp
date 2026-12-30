@@ -7,6 +7,8 @@ Usa _EXPRESS_BASES.json (tudo o que está na mão das bases, AJ por AJ, gravado 
 antigos), com o que saiu da lista desde o envio anterior. A 1ª mensagem marca todos do grupo (@todos). Entram na cobrança: vencidos e os que vencem hoje. Perda confirmada e roubo ficam fora (não há o que entregar).
 29/12 (caso GO-W-D037): cada base é cobrada pelo que ELA bipou por último, não pelo destino. O que está em outra base vai para a outra base;
 HUB, transporte e interceptado saem da cobrança e aparecem só como informação para a base de destino.
+30/12 (Gisele: "Pode separar"): com motorista, no piso e para devolver aparecem separados. "Para devolver" = de outra base, interceptado,
+avariado/ciclo excedido ou que a base diz não ser dela, em qualquer prazo; quem saiu em rota não entra.
 A lista é limitada (bases grandes passam de 2.000 AJ); a completa fica na planilha da base, cujo link vai na mensagem.
 
 Variáveis: DRIVE_TOKEN, PASTA_SLA, TURNO (AAAA-MM-DD_HHh ou AAAA-MM-DD-HHhMM), SO_BASES, GRUPO_TESTE (no teste aceita dado de até 12 h).
@@ -28,9 +30,20 @@ AQUI = Path(__file__).resolve().parent
 ARQ = "_EXPRESS_BASES.json"
 PASTA_BASES = "PLANILHAS DAS BASES (SLA + BACKLOG)"
 IDADE_MAX = 150          # minutos: dado mais velho que isso não é "agora"
-COTA = {"hoje": 60, "rota": 60, "base": 40, "anom": 30}      # AJ por seção na lista completa (a sobra passa para as outras)
-SEC = {"hoje": "🟡 *VENCEM HOJE*", "rota": "🏍️ *VENCIDOS COM MOTORISTA*", "base": "🏢 *VENCIDOS PARADOS NA BASE*", "anom": "⚠️ *VENCIDOS COM ANOMALIA*"}
+COTA = {"hoje": 50, "rota": 50, "base": 40, "dev": 30, "anom": 20}      # AJ por seção na lista completa (a sobra passa para as outras)
+SEC = {"hoje": "🟡 *VENCEM HOJE*", "rota": "🏍️ *VENCIDOS COM MOTORISTA*", "base": "🏢 *VENCIDOS NO PISO DA BASE*", "dev": "🔄 *DEVOLVER AO HUB (não entregar)*", "anom": "⚠️ *VENCIDOS COM ANOMALIA*"}
 fn, pl = R.fn, R.pl
+
+
+def devolver(s, fora, f):
+    """Motivo para devolver ao HUB, ou ''."""
+    if s == 9:
+        return ""
+    if re.search("intercept", f, re.I):
+        return "Interceptado"
+    if fora == "base":
+        return "É de outra base"
+    return f if s == 11 and re.search("não pertence|retorno|ciclo", f, re.I) else ""
 
 
 def expandir(ds):
@@ -53,16 +66,16 @@ def expandir(ds):
         s, destino = C["s"][i], D["b"][C["b"][i]]
         b, fora = local(i, s, destino)
         out.append({"w": C["w"][i], "b": b, "d": destino, "fora": fora, "s": s, "p": C["p"][i], "m": D["m"][C["m"][i]], "t": D["t"][C["t"][i]] if s == 9 else "",
-                    "f": f, "onde": "rota" if s == 9 else "anom" if s == 11 else "base", "perda": s == 11 and bool(re.match(r"perda confirmada|pacote roubado", f, re.I))})
+                    "f": f, "dev": devolver(s, fora, f), "onde": "rota" if s == 9 else "anom" if s == 11 else "base", "perda": s == 11 and bool(re.match(r"perda confirmada|pacote roubado", f, re.I))})
     return out
 
 
 def atencao(rows):
-    return [r for r in rows if not r["perda"] and r["p"] is not None and r["p"] >= 0]
+    return [r for r in rows if not r["perda"] and r["p"] is not None and (r["p"] >= 0 or r["dev"])]
 
 
 def secao(r):
-    return "hoje" if r["p"] == 0 else r["onde"]
+    return "dev" if r["dev"] else "hoje" if r["p"] == 0 else r["onde"]
 
 
 def escolher(rows, cota):
@@ -86,22 +99,37 @@ def linhas_lista(esc):
         titulo = f"{SEC[k]} ({fn(total)})" + (f"\n_{fn(len(rs))} mais antigos_" if len(rs) < total and k != "hoje" else f"\n_mostrando {fn(len(rs))}_" if len(rs) < total else "")
         grupos = {}
         for r in rs:
-            chave = f"👤 *{r['t'] or 'sem motorista'}*" if r["onde"] == "rota" else f"📝 *{r['f'] or 'sem motivo'}*" if r["onde"] == "anom" else "🏢 *Na base*"
+            chave = f"📝 *{r['dev']}*" if k == "dev" else f"👤 *{r['t'] or 'sem motorista'}*" if r["onde"] == "rota" else f"📝 *{r['f'] or 'sem motivo'}*" if r["onde"] == "anom" else "🏢 *Na base*"
             grupos.setdefault(chave, []).append(r)
         partes = []
         for cab in sorted(grupos, key=lambda c: (-max(r["p"] for r in grupos[c]), c.lower())):
-            corpo = [(f"🔴 {r['p']}d · " if r["p"] else "🟡 ") + f"{r['w']} · {r['m']}" + (f" · destino {r['d']}" if r["fora"] else "") for r in grupos[cab]]
+            corpo = [(f"🔴 {r['p']}d · " if r["p"] > 0 else "🟡 " if r["p"] == 0 else "⚪ ") + f"{r['w']} · {r['m']}" + (f" · destino {r['d']}" if r["fora"] else "") for r in grupos[cab]]
             partes.append((cab + "\n" if k != "base" else "") + "\n".join(corpo))
         blocos.append(titulo + "\n\n" + "\n\n".join(partes))
     return "\n\n".join(blocos)
 
 
+def com_a_base(rows):
+    """Tudo o que está com a base, dentro do prazo ou não: na rua, no piso, com anomalia, para devolver e perda (as partes somam o total)."""
+    parte = lambda r: "perda" if r["perda"] else "dev" if r["dev"] else r["onde"]
+    q = lambda k: sum(1 for r in rows if parte(r) == k)
+    nomes = (("rota", "🏍️ Na rua, com motorista"), ("base", "🏢 No piso da base"), ("anom", "⚠️ Com anomalia"), ("dev", "🔄 Para devolver"), ("perda", "💸 Perda ou roubo, fora da cobrança"))
+    return f"📦 *Com a base agora: {fn(len(rows))}*\n_No prazo e vencidos_" + "".join(f"\n{t}: {fn(q(k))}" for k, t in nomes if q(k))
+
+
 def quadro(at):
-    v = [r for r in at if r["p"] > 0]
-    q = lambda k: sum(1 for r in v if r["onde"] == k)
-    maior = max((r["p"] for r in v), default=0)
-    return (f"🔴 *Vencidos: {fn(len(v))}*" + (f"\nCom motorista: {fn(q('rota'))}\nNa base: {fn(q('base'))}\nCom anomalia: {fn(q('anom'))}\nMais antigo: {pl(maior, 'dia', 'dias')}" if v else "")
-            + f"\n\n🟡 *Vencem hoje: {fn(len(at) - len(v))}*")
+    dev = [r for r in at if r["dev"]]
+    v, h = [r for r in at if r["p"] > 0 and not r["dev"]], [r for r in at if r["p"] == 0 and not r["dev"]]
+    onde = lambda rs: "".join(f"\n{t}: {fn(n)}" for k, t in (("rota", "🏍️ Com motorista"), ("base", "🏢 No piso da base"), ("anom", "⚠️ Com anomalia")) if (n := sum(1 for r in rs if r["onde"] == k)))
+    out = [f"🚨 *Para resolver: {fn(len(at))}*"]
+    if v:
+        out.append(f"🔴 *Vencidos para entregar: {fn(len(v))}*{onde(v)}\nMais antigo: {pl(max(r['p'] for r in v), 'dia', 'dias')}")
+    if h:
+        out.append(f"🟡 *Vencem hoje: {fn(len(h))}*{onde(h)}")
+    if dev:
+        n, i = sum(1 for r in dev if r["dev"] == "É de outra base"), sum(1 for r in dev if r["dev"] == "Interceptado")
+        out.append(f"🔄 *Para devolver ao HUB: {fn(len(dev))}*" + "".join(f"\n{t}: {fn(x)}" for t, x in (("De outra base", n), ("Interceptados", i), ("Outros motivos", len(dev) - n - i)) if x) + "\n_Não entregar. Se não estão aí, respondam aqui onde estão._")
+    return "\n\n".join(out)
 
 
 def motoristas(at, n):
@@ -137,25 +165,19 @@ def completa(base, hora, foto, rows, link, antes=None, vai=(), alhures=frozenset
     if antes:
         antes = {**antes, "aj": antes["aj"] - alhures}
     at = atencao(rows)
-    perda = sum(1 for r in rows if r["perda"])
     esc = escolher(at, COTA)
     mostra = sum(len(x[0]) for x in esc.values())
     res = [f"🗼 *TORRE DE CONTROLE · {hora}*\n📍 *{base}*\n_Express, {foto}_"]
     if antes:
         n, seguem = len(antes["aj"]), sum(1 for r in at if codigo(r["w"]) in antes["aj"])
         res.append(f"✅ *Desde as {antes['hora']}: {fn(n - seguem)} de {fn(n)} saíram da lista*\nContinuam abertos: {fn(seguem)}\nEntraram agora: {fn(len(at) - seguem)}")
-    res += [f"📦 *Com a base agora: {fn(len(rows))}*", quadro(at)]
-    if perda:
-        res.append(f"💸 Perda confirmada ou roubo: {fn(perda)} _(fora da cobrança)_")
+    res += [com_a_base(rows), quadro(at)]
     m = motoristas(at, 10)
     if m:
         res.append(m)
-    veio = sum(1 for r in at if r["fora"])
-    if veio:
-        res.append(f"🔁 *De outra base, com o último bipe aqui: {fn(veio)}*\nEnviem para a base certa ou respondam aqui onde estão.")
     if outro_lugar(vai):
         res.append(outro_lugar(vai))
-    res += ["👉 *Prioridade agora*\n1. Entregar primeiro o que vence hoje\n2. Tirar da base os vencidos parados\n3. Tratar as anomalias mais antigas"]
+    res += ["👉 *Prioridade agora*\n1. Entregar primeiro o que vence hoje\n2. Tirar do piso os vencidos\n3. Devolver o que não é para entregar\n4. Tratar as anomalias mais antigas"]
     if rodape(link):
         res.append(rodape(link))
     out = ["\n\n".join(res)]
