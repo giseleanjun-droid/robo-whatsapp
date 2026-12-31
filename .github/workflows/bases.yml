@@ -1,0 +1,60 @@
+name: Planilhas das bases
+
+on:
+  schedule:
+    - cron: "20 8 * * *"      # 05:20 Brasília (depois da rodada das 04h)
+    - cron: "5 9 * * *"       # 06:05
+    - cron: "10 19 * * *"     # 16:10 Brasília (a rodada da tarde termina ~16h)
+    - cron: "45 19 * * *"     # 16:45
+    - cron: "50 22 * * 1-5"   # 19:50 Brasília (depois da rodada das 19h)
+    - cron: "35 23 * * 1-5"   # 20:35
+  workflow_dispatch:
+    inputs:
+      so_bases:
+        description: "Opcional: só estas bases (ex.: GO-W-D001 AC-W-D002)"
+        default: ""
+      sem_espera:
+        description: "sim = grava já com os dados que estão no Drive (não espera a rodada das 04h)"
+        default: "nao"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bases
+  cancel-in-progress: false
+
+jobs:
+  gravar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      TZ: America/Sao_Paulo
+      DRIVE_TOKEN: /tmp/segredos/sa.json
+      PASTA_SLA: ${{ secrets.PASTA_SLA }}
+      SO_BASES: ${{ github.event.inputs.so_bases || '' }}
+      SEM_ESPERA: ${{ github.event.inputs.sem_espera == 'sim' && '1' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: giseleanjun-droid/robo-whatsapp-codigo
+          ssh-key: ${{ secrets.CODIGO_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Instalar bibliotecas
+        run: pip install --quiet -r requirements.txt
+      - name: Preparar segredos
+        env:
+          SA_JSON: ${{ secrets.DRIVE_TOKEN_JSON }}
+        run: |
+          mkdir -p /tmp/segredos
+          printf '%s' "$SA_JSON" > /tmp/segredos/sa.json
+          chmod 600 /tmp/segredos/*
+      - name: Gravar as planilhas das bases
+        run: python -u bases.py
+      - name: Apagar segredos
+        if: always()
+        run: rm -rf /tmp/segredos

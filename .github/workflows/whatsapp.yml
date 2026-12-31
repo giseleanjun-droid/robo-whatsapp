@@ -1,0 +1,300 @@
+name: WhatsApp Anjun
+
+on:
+  schedule:
+    - cron: "47 11 * * *"     # 08:47 de Brasília
+    - cron: "24 12 * * *"     # 09:24 (depois da torre das 9h, para não derrubar o pré-alerta que está na fila)
+    - cron: "41 12 * * *"     # 09:41
+    - cron: "17 13 * * *"     # 10:17
+    - cron: "0 0 * * *"       # 21:00 VIGIA: só confere se o WhatsApp continua conectado (não envia)
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "enviar | evolucao (evolução do dia: turno = 14h18_30-11) | fechamento (turno = AAAA-MM) | senhas (aviso de login no grupo de teste) | aviso (aviso avulso por base: aba 📲 MENSAGENS da planilha 'Devolução de pacotes - bases') | expedicao (expedição do GO-74 por bairro) | torre (torre de controle, turno = AAAA-MM-DD_09h, _12h, _15h ou _18h) | resultado (resultado do dia da torre; desde 30/12 sai junto com a evolucao das 23h) | plano (10h33: lembrete do plano de ação do dia no grupo de cada base, turno = AAAA-MM-DD) | acareacao (acareações em processamento no grupo DF-71; vai sozinho depois da evolução da tarde, rodada 14h08) | recado (recado avulso do segredo RECADO_JSON, por estado) | hub (imagens do HUB por estado no grupo do segredo HUB_GRUPO, turno = AAAA-MM-DD-HHhMM) | raiox (Raio-X do backlog de cada base, só GO e DF, turno = AAAA-MM-DD-HHhMM) | sladia (pacotes que vencem hoje em cada base, só GO e DF, turno = AAAA-MM-DD-HHhMM) | grupos (só confere os grupos, não envia) | vigia (só testa a conexão) | parear (conectar o WhatsApp)"
+        default: "enviar"
+      teste:
+        description: "sim = TODAS as mensagens vão só para o grupo de teste (segredo WA_GRUPO_TESTE)"
+        default: "nao"
+      so_bases:
+        description: "Opcional: só estas bases (ex.: GO-W-D001 GO-W-D009)"
+        default: ""
+      turno:
+        description: "Só para modo expedicao: manha, tarde ou agora (pré-alerta a cada 30 min, sem trava de 1x/dia; vazio = pela hora)"
+        default: ""
+      automatico:
+        description: "sim = disparo do Despertador: respeita a trava de 1 envio por dia"
+        default: "nao"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: whatsapp
+  cancel-in-progress: false
+
+jobs:
+  enviar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      TZ: America/Sao_Paulo
+      EVENTO: ${{ github.event_name }}
+      MODO: ${{ github.event.schedule == '0 0 * * *' && 'vigia' || github.event.inputs.modo || 'enviar' }}
+      GRUPO_TESTE: ${{ (github.event.inputs.teste == 'sim' || github.event.inputs.modo == 'senhas') && secrets.WA_GRUPO_TESTE || '' }}
+      SO_BASES: ${{ github.event.inputs.so_bases || '' }}
+      TURNO: ${{ github.event.inputs.turno || '' }}
+      DRIVE_TOKEN: /tmp/segredos/sa.json
+      PASTA_SLA: ${{ secrets.PASTA_SLA }}
+      ACAR_MENCOES: ${{ secrets.ACAR_MENCOES }}
+      RECADO_JSON: ${{ github.event.inputs.modo == 'recado' && secrets.RECADO_JSON || '' }}
+      HUB_GRUPO: ${{ github.event.inputs.modo == 'hub' && secrets.HUB_GRUPO || '' }}
+      PAUSA_MIN: ${{ github.event.inputs.modo == 'hub' && '2' || '' }}
+      PAUSA_MAX: ${{ github.event.inputs.modo == 'hub' && '4' || '' }}
+      WA_TELEFONE: ${{ secrets.WA_TELEFONE }}
+      ALERTA_REMETENTE: ${{ secrets.ALERTA_REMETENTE }}
+      ALERTA_SENHA: ${{ secrets.ALERTA_SENHA }}
+      ALERTA_PARA: ${{ secrets.ALERTA_PARA }}
+    steps:
+      - name: Já enviou hoje?
+        id: dia
+        run: |
+          echo "data=$(date +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+          T="${TURNO:-$([ "$(date +%H)" -lt 12 ] && echo manha || echo tarde)}"
+          echo "turno=$T" >> "$GITHUB_OUTPUT"
+          echo "TURNO=$T" >> "$GITHUB_ENV"
+
+      - name: Conferir marca de envio do dia
+        id: marca
+        if: (github.event_name == 'schedule' || github.event.inputs.automatico == 'sim') && env.MODO == 'enviar'
+        uses: actions/cache/restore@v4
+        with:
+          path: enviado.txt
+          key: wa-enviado-${{ steps.dia.outputs.data }}
+          lookup-only: true
+
+      - name: Conferir marca do aviso de devolução do turno (manhã / tarde)
+        id: marcaaviso
+        if: env.MODO == 'aviso' && github.event.inputs.teste != 'sim' && github.event.inputs.so_bases == ''
+        uses: actions/cache/restore@v4
+        with:
+          path: aviso.txt
+          key: wa-aviso-${{ steps.dia.outputs.data }}-${{ steps.dia.outputs.turno }}
+          lookup-only: true
+
+      - name: Parar (aviso de devolução de hoje já enviado)
+        if: steps.marcaaviso.outputs.cache-hit == 'true'
+        run: echo "Aviso de devolução de hoje já enviado. Nada a fazer." && echo "JA_ENVIOU=1" >> "$GITHUB_ENV"
+
+      - name: Conferir marca da expedição do turno
+        id: marcaexp
+        if: github.event.inputs.automatico == 'sim' && env.MODO == 'expedicao' && github.event.inputs.turno != 'agora'
+        uses: actions/cache/restore@v4
+        with:
+          path: exped.txt
+          key: wa-exped-${{ steps.dia.outputs.data }}-${{ steps.dia.outputs.turno }}
+          lookup-only: true
+
+      - name: Conferir marca da evolução desta rodada
+        id: marcaevol
+        if: github.event.inputs.automatico == 'sim' && env.MODO == 'evolucao'
+        uses: actions/cache/restore@v4
+        with:
+          path: evol.txt
+          key: wa-evol-${{ github.event.inputs.turno }}
+          lookup-only: true
+
+      - name: Conferir marca do fechamento do mês / do aviso de login
+        id: marcaf
+        if: github.event.inputs.automatico == 'sim' && (env.MODO == 'fechamento' || env.MODO == 'senhas' || env.MODO == 'plano' || env.MODO == 'hub' || env.MODO == 'raiox' || env.MODO == 'sladia' || env.MODO == 'torre' || env.MODO == 'resultado')
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.MODO == 'fechamento' && 'fech.txt' || (env.MODO == 'plano' && 'plano.txt' || (env.MODO == 'hub' && 'hub.txt' || (env.MODO == 'raiox' && 'raiox.txt' || (env.MODO == 'sladia' && 'sladia.txt' || (env.MODO == 'torre' && 'torre.txt' || (env.MODO == 'resultado' && 'resultado.txt' || 'senha.txt')))))) }}
+          key: wa-${{ env.MODO }}-${{ github.event.inputs.turno }}
+          lookup-only: true
+
+      - name: Parar (este fechamento / aviso já foi enviado)
+        if: steps.marcaf.outputs.cache-hit == 'true'
+        run: echo "Já enviado. Nada a fazer." && echo "JA_ENVIOU=1" >> "$GITHUB_ENV"
+
+      - name: Parar (a evolução desta rodada já foi enviada)
+        if: steps.marcaevol.outputs.cache-hit == 'true'
+        run: echo "Evolução desta rodada já enviada. Nada a fazer." && echo "JA_ENVIOU=1" >> "$GITHUB_ENV"
+
+      - name: Parar (a expedição deste turno já foi enviada)
+        if: steps.marcaexp.outputs.cache-hit == 'true'
+        run: echo "Expedição deste turno já enviada. Nada a fazer." && echo "JA_ENVIOU=1" >> "$GITHUB_ENV"
+
+      - name: Parar (o envio de hoje já foi feito)
+        if: steps.marca.outputs.cache-hit == 'true'
+        run: echo "Mensagens de hoje já enviadas numa tentativa anterior. Nada a fazer." && echo "JA_ENVIOU=1" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        if: env.JA_ENVIOU != '1'
+        with:
+          repository: giseleanjun-droid/robo-whatsapp-codigo
+          ssh-key: ${{ secrets.CODIGO_KEY }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        if: env.JA_ENVIOU != '1'
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        if: env.JA_ENVIOU != '1'
+        with:
+          python-version: "3.12"
+
+      - name: Instalar bibliotecas
+        if: env.JA_ENVIOU != '1'
+        run: |
+          npm install --no-audit --no-fund --silent
+          pip install --quiet -r requirements.txt
+
+      - name: Preparar segredos
+        if: env.JA_ENVIOU != '1'
+        env:
+          SA_JSON: ${{ secrets.DRIVE_TOKEN_JSON }}
+        run: |
+          mkdir -p /tmp/segredos
+          printf '%s' "$SA_JSON" > /tmp/segredos/sa.json
+          chmod 600 /tmp/segredos/*
+          test -s /tmp/segredos/sa.json || { echo "Segredo DRIVE_TOKEN_JSON vazio"; exit 1; }
+
+      - name: Recuperar sessão do WhatsApp (criptografada)
+        if: env.JA_ENVIOU != '1'
+        uses: actions/cache/restore@v4
+        with:
+          path: auth.tar.enc
+          key: wa-auth-${{ github.run_id }}
+          restore-keys: wa-auth-
+
+      - name: Abrir sessão
+        if: env.JA_ENVIOU != '1'
+        env:
+          WA_CHAVE: ${{ secrets.WA_CHAVE }}
+        run: |
+          test -n "$WA_CHAVE" || { echo "Segredo WA_CHAVE vazio"; exit 1; }
+          mkdir -p auth
+          if [ -f auth.tar.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:WA_CHAVE -in auth.tar.enc | tar -xz -C auth \
+              && echo "sessão recuperada" || echo "sessão não abriu (vai precisar parear)"
+          else
+            echo "sem sessão guardada (vai precisar parear)"
+          fi
+
+      - name: Recuperar último pré-alerta já enviado (evita reenviar o mesmo lote)
+        if: env.JA_ENVIOU != '1' && env.MODO == 'expedicao' && github.event.inputs.turno == 'agora'
+        uses: actions/cache/restore@v4
+        with:
+          path: agora_anterior.txt
+          key: wa-agora-ultimo-${{ github.run_id }}
+          restore-keys: wa-agora-ultimo-
+
+      - name: Recuperar a lista da torre anterior
+        if: env.JA_ENVIOU != '1' && (env.MODO == 'torre' || env.MODO == 'resultado' || (env.MODO == 'evolucao' && startsWith(github.event.inputs.turno, '22h')))
+        uses: actions/cache/restore@v4
+        with:
+          path: torre_estado.json
+          key: wa-torre-${{ github.event.inputs.teste }}-${{ github.run_id }}
+          restore-keys: wa-torre-${{ github.event.inputs.teste }}-
+
+      - name: Ler a matriz do dia
+        if: env.JA_ENVIOU != '1' && env.MODO != 'parear' && env.MODO != 'vigia'
+        run: python ${{ env.MODO == 'expedicao' && 'ler_expedicao.py' || (env.MODO == 'fechamento' && 'fechamento.py' || (env.MODO == 'senhas' && 'senhas.py' || (env.MODO == 'aviso' && 'aviso.py' || (env.MODO == 'plano' && 'plano.py' || (env.MODO == 'acareacao' && 'acareacao.py' || (env.MODO == 'recado' && 'recado.py' || (env.MODO == 'hub' && 'hub_imagem.py' || (env.MODO == 'raiox' && 'raiox.py' || (env.MODO == 'sladia' && 'sladia.py' || (env.MODO == 'torre' && 'torre.py' || (env.MODO == 'resultado' && 'resultado.py' || 'ler_matriz.py'))))))))))) }}
+
+      - name: Nada de novo (pré-alerta sem caminhão novo desde a última checagem)
+        if: env.JA_ENVIOU != '1' && hashFiles('sem_novidade.txt') != ''
+        run: |
+          echo "Pre-alerta: nada de novo. Nada a fazer."
+          echo "JA_ENVIOU=1" >> "$GITHUB_ENV"
+
+      - name: WhatsApp
+        if: env.JA_ENVIOU != '1'
+        id: wa
+        run: node enviar.mjs
+
+      - name: Guardar a lista da torre para o próximo envio
+        if: env.JA_ENVIOU != '1' && hashFiles('torre_novo.json') != '' && (github.event.inputs.so_bases == '' || github.event.inputs.teste == 'sim')
+        run: mv torre_novo.json torre_estado.json
+      - name: Salvar a lista da torre
+        if: env.JA_ENVIOU != '1' && env.MODO == 'torre' && (github.event.inputs.so_bases == '' || github.event.inputs.teste == 'sim')
+        uses: actions/cache/save@v4
+        with:
+          path: torre_estado.json
+          key: wa-torre-${{ github.event.inputs.teste }}-${{ github.run_id }}
+
+      - name: Salvar marca de envio do dia
+        if: always() && env.JA_ENVIOU != '1' && hashFiles('enviado.txt') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: enviado.txt
+          key: wa-enviado-${{ steps.dia.outputs.data }}
+
+      - name: Salvar marca do aviso de devolução do turno
+        if: always() && env.JA_ENVIOU != '1' && hashFiles('aviso.txt') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: aviso.txt
+          key: wa-aviso-${{ steps.dia.outputs.data }}-${{ steps.dia.outputs.turno }}
+
+      - name: Salvar marca da expedição do turno
+        if: always() && env.JA_ENVIOU != '1' && hashFiles('exped.txt') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: exped.txt
+          key: wa-exped-${{ steps.dia.outputs.data }}-${{ steps.dia.outputs.turno }}
+
+      - name: Salvar marca da evolução desta rodada
+        if: always() && env.JA_ENVIOU != '1' && hashFiles('evol.txt') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: evol.txt
+          key: wa-evol-${{ github.event.inputs.turno }}
+
+      - name: Salvar marca do fechamento do mês / do aviso de login
+        if: always() && env.JA_ENVIOU != '1' && (hashFiles('fech.txt') != '' || hashFiles('senha.txt') != '' || hashFiles('plano.txt') != '' || hashFiles('hub.txt') != '' || hashFiles('raiox.txt') != '' || hashFiles('sladia.txt') != '' || hashFiles('torre.txt') != '' || hashFiles('resultado.txt') != '')
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.MODO == 'fechamento' && 'fech.txt' || (env.MODO == 'plano' && 'plano.txt' || (env.MODO == 'hub' && 'hub.txt' || (env.MODO == 'raiox' && 'raiox.txt' || (env.MODO == 'sladia' && 'sladia.txt' || (env.MODO == 'torre' && 'torre.txt' || (env.MODO == 'resultado' && 'resultado.txt' || 'senha.txt')))))) }}
+          key: wa-${{ env.MODO }}-${{ github.event.inputs.turno }}
+
+      - name: Salvar marca do último pré-alerta enviado (evita reenviar o mesmo lote)
+        if: always() && env.JA_ENVIOU != '1' && github.event.inputs.turno == 'agora' && hashFiles('agora_marca.txt') != ''
+        run: mv agora_marca.txt agora_anterior.txt
+      - uses: actions/cache/save@v4
+        if: always() && env.JA_ENVIOU != '1' && github.event.inputs.turno == 'agora' && hashFiles('agora_anterior.txt') != ''
+        with:
+          path: agora_anterior.txt
+          key: wa-agora-ultimo-${{ github.run_id }}
+
+      - name: E-mail com o resumo
+        if: env.JA_ENVIOU != '1' && (always() && env.MODO != 'parear')
+        run: python relatorio.py ${{ env.MODO == 'vigia' && 'vigia' || (env.MODO == 'expedicao' && 'expedicao' || 'envio') }}
+
+      - name: Acareações em processamento no DF-71 (depois da evolução da tarde)
+        if: always() && env.JA_ENVIOU != '1' && env.MODO == 'evolucao' && startsWith(github.event.inputs.turno, '14h')
+        continue-on-error: true
+        run: |
+          rm -f mensagens.json resultado.json
+          python acareacao.py && MODO=acareacao node enviar.mjs
+
+      - name: Guardar sessão (criptografada)
+        if: env.JA_ENVIOU != '1' && (always())
+        env:
+          WA_CHAVE: ${{ secrets.WA_CHAVE }}
+        run: |
+          if [ -f auth/creds.json ]; then
+            tar -cz -C auth . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:WA_CHAVE -out auth.tar.enc
+          fi
+
+      - name: Salvar no cache
+        if: env.JA_ENVIOU != '1' && (always() && hashFiles('auth.tar.enc') != '')
+        uses: actions/cache/save@v4
+        with:
+          path: auth.tar.enc
+          key: wa-auth-${{ github.run_id }}
+
+      - name: Apagar segredos e dados
+        if: env.JA_ENVIOU != '1' && (always())
+        run: rm -rf /tmp/segredos auth nota.txt torre.txt resultado.txt torre_novo.json torre_estado.json codigo.txt aviso.txt mensagens.json resultado.json motivo.txt exped.txt evol.txt fech.txt senha.txt fech.html pdf sem_novidade.txt agora_marca.txt agora_anterior.txt plano.txt hub.txt raiox.txt sladia.txt hub_img

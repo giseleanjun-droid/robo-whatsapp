@@ -1,0 +1,180 @@
+name: Atendimento dos grupos GO
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"     # reserva: se a corrente de rodadas parar, o agendado religa
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: "atender | parear (conectar o 2º aparelho do atendimento: o código chega por e-mail)"
+        default: "atender"
+      teste:
+        description: "sim = só o grupo de teste"
+        default: "nao"
+      pedidos:
+        description: "Opcional: pedidos manuais BASE|texto separados por ; (ex.: GO-W-D038|etiqueta AJ...)"
+        default: ""
+      executar_virada:
+        description: "Opcional: número da virada já aprovada para executar de novo"
+        default: ""
+      refazer_min:
+        description: "Opcional: reprocessa as respostas 'etiqueta' da Gisele dos últimos N minutos"
+        default: ""
+      so_bases:
+        description: "Opcional: atende de verdade só estas bases (ex.: GO-W-D041), mesmo com ATEND_ATIVO desligado"
+        default: ""
+
+permissions:
+  contents: read
+  actions: write     # para a rodada chamar a próxima
+
+concurrency:
+  group: atendimento
+  cancel-in-progress: false
+
+jobs:
+  atender:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      TZ: America/Sao_Paulo
+      ATEND_MINUTOS: ${{ (github.event.inputs.modo || 'atender') == 'atender' && github.event.inputs.teste != 'sim' && github.event.inputs.so_bases == '' && '55' || '' }}
+      MODO: ${{ github.event.inputs.modo || 'atender' }}
+      AUTH_DIR: auth_at
+      GRUPO_TESTE: ${{ (github.event.inputs.teste == 'sim' || (github.event_name == 'schedule' && vars.ATEND_ATIVO != 'sim')) && secrets.WA_GRUPO_TESTE || '' }}
+      ATEND_SO_BASES: ${{ github.event.inputs.so_bases || '' }}
+      ATEND_JANELA_MIN: ${{ vars.ATEND_JANELA_MIN || '' }}
+      ATEND_ATUALIZA: ${{ vars.ATEND_ATUALIZA || '' }}
+      ATEND_PEDIDOS: ${{ github.event.inputs.pedidos || vars.ATEND_PEDIDOS || '' }}
+      ATEND_EXECUTAR: ${{ github.event.inputs.executar_virada || '' }}
+      ATEND_REFAZER_MIN: ${{ github.event.inputs.refazer_min || '' }}
+      TESTE_BASE: ${{ vars.ATEND_TESTE_BASE || 'GO-W-D041' }}
+      DRIVE_TOKEN: /tmp/segredos/sa.json
+      MANAGE_SESSAO: /tmp/segredos/MANAGE.json
+      PASTA_SLA: ${{ secrets.PASTA_SLA }}
+      WA_TELEFONE: ${{ secrets.WA_TELEFONE }}
+      ALERTA_REMETENTE: ${{ secrets.ALERTA_REMETENTE }}
+      ALERTA_SENHA: ${{ secrets.ALERTA_SENHA }}
+      ALERTA_PARA: ${{ secrets.ALERTA_PARA }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: giseleanjun-droid/robo-whatsapp-codigo
+          ssh-key: ${{ secrets.CODIGO_KEY }}
+          persist-credentials: false
+
+      - name: Recuperar sessão do atendimento (criptografada)
+        uses: actions/cache/restore@v4
+        with:
+          path: auth_at.tar.enc
+          key: wa-atend-auth-${{ github.run_id }}
+          restore-keys: wa-atend-auth-
+
+      - name: Tem sessão?
+        run: |
+          if [ "$MODO" != "parear" ] && [ ! -f auth_at.tar.enc ]; then
+            echo "Atendimento ainda não pareado (rode com modo = parear). Nada a fazer."
+            echo "PARAR=1" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: env.PARAR != '1'
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-python@v5
+        if: env.PARAR != '1'
+        with:
+          python-version: "3.12"
+
+      - name: Instalar bibliotecas
+        if: env.PARAR != '1'
+        run: |
+          npm install --no-audit --no-fund --silent
+          pip install --quiet -r requirements.txt
+
+      - name: Preparar segredos
+        if: env.PARAR != '1'
+        env:
+          SA_JSON: ${{ secrets.DRIVE_TOKEN_JSON }}
+          MANAGE_JSON: ${{ secrets.MANAGE_JSON }}
+          WA_CHAVE: ${{ secrets.WA_CHAVE }}
+        run: |
+          test -n "$WA_CHAVE" || { echo "Segredo WA_CHAVE vazio"; exit 1; }
+          mkdir -p /tmp/segredos auth_at
+          printf '%s' "$SA_JSON" > /tmp/segredos/sa.json
+          printf '%s' "$MANAGE_JSON" > /tmp/segredos/MANAGE.json
+          chmod 600 /tmp/segredos/*
+          if [ -f auth_at.tar.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:WA_CHAVE -in auth_at.tar.enc | tar -xz -C auth_at \
+              && echo "sessão recuperada" || echo "sessão não abriu"
+          fi
+
+      - name: Parear o 2º aparelho (código por e-mail)
+        if: env.PARAR != '1' && env.MODO == 'parear'
+        run: node enviar.mjs
+
+      - name: Recuperar estado do atendimento
+        if: env.PARAR != '1' && env.MODO != 'parear'
+        uses: actions/cache/restore@v4
+        with:
+          path: atend_estado.enc
+          key: wa-atend-estado-${{ github.run_id }}
+          restore-keys: wa-atend-estado-
+
+      - name: Atender
+        if: env.PARAR != '1' && env.MODO != 'parear'
+        env:
+          WA_CHAVE: ${{ secrets.WA_CHAVE }}
+          GH_TOKEN: ${{ github.token }}   # para chamar o aviso de login (login_aviso.yml)
+        run: |
+          test -s /tmp/segredos/MANAGE.json || echo "AVISO: segredo MANAGE_JSON vazio (sem Express o robô só deixa os pedidos na fila)"
+          [ -f atend_estado.enc ] && openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:WA_CHAVE -in atend_estado.enc -out atend_estado.json || true
+          python atend_prep.py
+          node atender.mjs
+
+      - name: Guardar estado (criptografado)
+        if: always() && env.PARAR != '1' && env.MODO != 'parear'
+        env:
+          WA_CHAVE: ${{ secrets.WA_CHAVE }}
+        run: |
+          rm -f atend_estado.enc
+          [ -f atend_estado.json ] && openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:WA_CHAVE -in atend_estado.json -out atend_estado.enc || true
+
+      - uses: actions/cache/save@v4
+        if: always() && env.PARAR != '1' && env.MODO != 'parear' && hashFiles('atend_estado.enc') != ''
+        with:
+          path: atend_estado.enc
+          key: wa-atend-estado-${{ github.run_id }}
+
+      - name: Guardar sessão (criptografada)
+        if: always() && env.PARAR != '1'
+        env:
+          WA_CHAVE: ${{ secrets.WA_CHAVE }}
+        run: |
+          rm -f auth_at.tar.enc
+          if [ -f auth_at/creds.json ] && grep -q '"me"' auth_at/creds.json; then
+            tar -cz -C auth_at . | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:WA_CHAVE -out auth_at.tar.enc
+          fi
+
+      - uses: actions/cache/save@v4
+        if: always() && env.PARAR != '1' && hashFiles('auth_at.tar.enc') != ''
+        with:
+          path: auth_at.tar.enc
+          key: wa-atend-auth-${{ github.run_id }}
+
+      - name: Apagar segredos e dados
+        if: always()
+        run: rm -rf /tmp/segredos auth_at atend_estado.json atend_grupos.json codigo.txt resultado.json
+
+      - name: Chamar a próxima rodada (24h por dia, parado o WhatsApp acumula fila)
+        if: always() && env.PARAR != '1' && env.ATEND_MINUTOS != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          H=$(date +%H)
+          if true; then
+            gh workflow run atendimento.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" && echo "próxima rodada chamada"
+          else
+            echo "fora do horário: o agendado das 06h retoma"
+          fi
