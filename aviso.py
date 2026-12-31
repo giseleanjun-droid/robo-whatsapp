@@ -44,6 +44,12 @@ def reforco(s, pasta, dia):
 
 
 def main():
+    # 31/12 (Gisele): de madrugada ninguém lê; a mensagem de devolução nunca sai entre 20h e 7h, quem quer que dispare
+    h = dt.datetime.now(ZoneInfo("America/Sao_Paulo")).hour
+    if (h < 7 or h >= 20) and not os.environ.get("GRUPO_TESTE"):
+        (AQUI / "sem_novidade.txt").write_text("fora do horário", encoding="utf-8")
+        print("aviso de devolução: fora do horário (só entre 7h e 20h). Nada enviado")
+        return
     cred = service_account.Credentials.from_service_account_file(os.environ["DRIVE_TOKEN"], scopes=lm.ESCOPO)
     s = AuthorizedSession(cred)
     pasta = os.environ["PASTA_SLA"]
