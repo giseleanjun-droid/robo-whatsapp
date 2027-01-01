@@ -93,7 +93,10 @@ def main():
     abas = pd.read_excel(io.BytesIO(r.content), sheet_name=None, keep_default_na=False, na_values=[""])
     for k in list(abas):   # só o ano do fechamento
         if "ano" in abas[k].columns:
-            abas[k] = abas[k][pd.to_numeric(abas[k]["ano"], errors="coerce") == ano].copy()
+            a_, m_ = (pd.to_numeric(abas[k][c], errors="coerce") for c in ("ano", "mes"))
+            passado = (a_ == ano - 1) & (m_ == 12)   # dezembro do ano anterior vira o mês 0: é o "mês anterior" de janeiro
+            abas[k].loc[passado, "mes"] = 0
+            abas[k] = abas[k][(a_ == ano) | passado].copy()
     if not len(abas["CIDADES"].query("mes == @mes")):
         lm.parar(f"a planilha de evolução não tem {MESES[mes - 1]}/{ano}")
     D = {}
@@ -109,7 +112,7 @@ def main():
                 if c in ("base", "hub", "ponto"):
                     t[c] = t[c].replace(SIG)
                 cat = pd.Categorical(t[c]); dic[c] = list(cat.categories); t[c] = cat.codes
-        D[aba] = {"aba": aba, "cols": list(t.columns), "dic": dic, "rows": t.fillna(0).values.tolist(), "atualizado": hoje.strftime("%d/%m/%Y %H:%M"), "destaques": ["SHEIN", "TIKTOK"]}
+        D[aba] = {"aba": aba, "cols": list(t.columns), "dic": dic, "ano": ano, "anos": [ano], "rows": t.fillna(0).values.tolist(), "atualizado": hoje.strftime("%d/%m/%Y %H:%M"), "destaques": ["SHEIN", "TIKTOK"]}
     DET = {}
     if "PERDAS_DET" in abas and len(abas["PERDAS_DET"]):
         det = abas["PERDAS_DET"].copy(); det["base"] = det["base"].astype(str).replace(SIG)
@@ -126,8 +129,13 @@ window.google = { script: { run: { withSuccessHandler: ok => ({ withFailureHandl
 </script>""")
     h = (AQUI / "fechamento" / "Fechamento.html").read_text(encoding="utf-8").replace("<?= urlBase ?>", "#")
     h = re.sub(r'<script src="https://cdn\.jsdelivr\.net/npm/chart\.js[^"]*"></script>', '<script src="fechamento/chart.js"></script>', h)
-    h = h.replace("<script>\n  const META", mock + "\n<script>\n  const META", 1)
-    h = h.replace("new Date().getMonth() + 1;", f"{(mes % 12) + 1};", 1)   # a página esconde o "mês atual": mostra o mês do fechamento
+    marca = "<script>\n  let ANO ="
+    if h.count(marca) != 1:   # sem os dados dentro, o PDF sairia vazio
+        lm.parar("a página de fechamento mudou: não achei onde colocar os dados")
+    h = h.replace(marca, mock + "\n" + marca, 1)
+    h, n = re.subn(r"hoje = ANO === agora\.getFullYear\(\) \? agora\.getMonth\(\) \+ 1 : 0;", f"hoje = {mes + 1 if mes < 12 else 0};", h)   # a página esconde o "mês atual": mostra o do fechamento
+    if n != 1:
+        lm.parar("a página de fechamento mudou: não achei a linha do mês atual")
     (AQUI / "fech.html").write_text(h, encoding="utf-8")
 
     # ---------- números de cada base (mês e mês anterior)
@@ -181,12 +189,12 @@ window.google = { script: { run: { withSuccessHandler: ok => ({ withFailureHandl
 
     # posição no estado (SLA Anjun, bases com 50+ pacotes)
     rank = {}
-    ok = cm[cm["pacotes"] >= 50].copy(); ok["s"] = ok["no_prazo"] / ok["pacotes"]; ok["uf"] = [PONTO.get(b, b[:2]) for b in ok.index]
+    ok = cm[(cm["pacotes"] >= 50) & ~cm.index.isin(hubs)].copy(); ok["s"] = ok["no_prazo"] / ok["pacotes"]; ok["uf"] = [PONTO.get(b, b[:2]) for b in ok.index]
     for uf, g in ok.groupby("uf"):
         for i, b in enumerate(g.sort_values("s", ascending=False).index, 1):
             rank[b] = (i, len(g), uf)
 
-    nome_mes, nome_ant = MESES[mes - 1], MESES[mes - 2] if mes > 1 else "mês anterior"
+    nome_mes, nome_ant = MESES[mes - 1], MESES[mes - 2] if mes > 1 else f"Dezembro/{ano - 1}"
     out, cb = [], chrome()
     pasta_pdf = AQUI / "pdf"; pasta_pdf.mkdir(exist_ok=True)
     for b in bases:
@@ -242,7 +250,7 @@ window.google = { script: { run: { withSuccessHandler: ok => ({ withFailureHandl
                         f"--print-to-pdf={arq}", url], capture_output=True, timeout=180)
         g = grupos.get(b, {})
         out.append({"base": b, "uf": b[:2], "grupo": g.get("grupo", ""), "link": g.get("link", ""), "texto": t,
-                    "pdf": str(arq) if arq.exists() and arq.stat().st_size > 5000 else ""})
+                    "pdf": str(arq) if arq.exists() and arq.stat().st_size > 60000 else ""})
         print(f"{b}: PDF {'ok' if out[-1]['pdf'] else 'FALHOU'}")
     (AQUI / "mensagens.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     print(f"fechamento de {nome_mes}/{ano}: {len(out)} bases, {sum(1 for x in out if x['pdf'])} PDFs")

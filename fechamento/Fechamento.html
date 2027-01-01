@@ -91,6 +91,7 @@
       .card .v { font-size:15px; }
       .card .s { font-size:9px; }
       tr.alem { display:none; }
+      .res-ano { font-size:9px !important; padding:5px 9px !important; }
     }
     .nota-sla { font-size:12.5px; color:#4B5563; margin:0 0 10px; }
   #evo td:first-child, #ano td:first-child, #anoV td:first-child { text-align:left; }
@@ -110,6 +111,7 @@
   <div id="erro"></div>
 
   <div class="controls">
+    <div class="cg" style="flex:0 0 100px"><label>Ano</label><select id="fAno"></select></div>
     <div class="cg" style="flex:0 0 150px"><label>Mês</label><select id="fMes"></select></div>
     <div class="cg" style="flex:0 0 150px"><label>Estado</label><select id="fUF"></select></div>
     <div class="cg"><label>Base</label><select id="fBase"></select></div>
@@ -162,7 +164,8 @@
   </div>
 
 <script>
-  const META = 0.95, ANO = new Date().getFullYear(), MP = Math.round(META * 100) + '%';   // 01/12: meta 95% para todos
+  let ANO = new Date().getFullYear();
+  const META = 0.95, MP = Math.round(META * 100) + '%';   // 01/12: meta 95% para todos
   const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
   const MES3 = MESES.map(m => m.slice(0, 3).toUpperCase());
   const SEMANA = ['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
@@ -255,9 +258,13 @@
   }
   const ABAS = { M: 'MENSAL', D: 'DIARIO', C: 'CIDADES', O: 'OCORRENCIAS', MO: 'MOTORISTAS', P: 'PERDAS', H: 'HUBS', CA: 'CAUSAS', PO: 'PERDAS_ONDE' };
 
-  window.onload = async () => {
+  let ANO_PEDIDO = null;   // vazio = o ano do último mês fechado
+  const mesAntes = m => m > 1 ? MESES[m - 2] : 'Dezembro/' + (ANO - 1);
+  window.onload = () => carregar(Object.fromEntries(new URLSearchParams(location.hash.slice(1))));   // #mes=10&base=GO-W-D001 (geração dos PDFs)
+  async function carregar(ini) {
     let feitos = 0;
-    const res = await Promise.all(Object.entries(ABAS).map(([k, aba]) => gs('dashGetEvolucao', aba)
+    $('loader').style.display = ''; $('erro').innerHTML = '';
+    const res = await Promise.all(Object.entries(ABAS).map(([k, aba]) => gs('dashGetEvolucao', aba, ANO_PEDIDO)
       .then(txt => { $('ldMsg').textContent = `Carregando o fechamento… ${++feitos}/9`; return [k, JSON.parse(txt)]; })
       .catch(e => [k, { error: 'Falha de comunicação: ' + (e.message || e) }])));
     const erros = res.filter(([k, d]) => d.error).map(([k, d]) => d.error);
@@ -266,21 +273,26 @@
     const m = res[0][1];
     $('status').innerHTML = `🗂️ Atualizado: <b>${esc(m.atualizado || '—')}</b>`;
     DEST = m.destaques || [];
-    const hoje = new Date().getMonth() + 1;
-    const meses = [...new Set(T.C.map(r => r.mes))].filter(x => x !== hoje).sort((a, b) => b - a);
+    if (m.ano) ANO = m.ano;
+    const anos = (m.anos || []).length ? m.anos.slice() : [ANO]; if (!anos.includes(ANO)) anos.push(ANO);
+    $('fAno').innerHTML = anos.sort((a, b) => b - a).map(a => `<option>${a}</option>`).join(''); $('fAno').value = ANO;
+    const agora = new Date(), hoje = ANO === agora.getFullYear() ? agora.getMonth() + 1 : 0;   // o mês em andamento ainda não fechou
+    const meses = [...new Set(T.C.map(r => r.mes))].filter(x => x && x !== hoje).sort((a, b) => b - a);
     $('fMes').innerHTML = meses.map(x => `<option value="${x}">${MESES[x - 1]}</option>`).join('');
-    const ini = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));   // #mes=10&base=GO-W-D001 (geração dos PDFs)
     if (ini.mes) $('fMes').value = ini.mes;
     montarUF();
     if (ini.uf != null) { $('fUF').value = ini.uf; montarBases(); }
     if (ini.base) { $('fUF').value = ufDe(ini.base); montarBases(); $('fBase').value = ini.base; }
     criarListas();
+    // troca de ano: busca os dados daquele ano e mantém o estado e a base escolhidos
+    $('fAno').onchange = () => { ANO_PEDIDO = +$('fAno').value; Object.keys(DET).forEach(k => delete DET[k]); carregar({ uf: $('fUF').value, base: $('fBase').value }); };
     $('fMes').onchange = () => { montarUF(); render(); };
     $('fUF').onchange = () => { $('fBase').value = ''; montarBases(); render(); };
     $('fBase').onchange = render;
     $('loader').style.display = 'none';
+    if (!meses.length) { $('erro').innerHTML = `<div class="erro" style="background:#EFF6FF;color:#1E40AF">ℹ️ ${ANO} ainda não tem mês fechado. Escolha outro ano.</div>`; $('visao').style.display = $('detalhe').style.display = 'none'; $('cTit').textContent = `Fechamento de ${ANO}`; $('cRes').textContent = ''; return; }
     render();
-  };
+  }
 
   function basesMes() {
     const mes = +$('fMes').value, s = new Set();
@@ -393,6 +405,7 @@
     const ehHub = T.H.some(r => r.hub === base);
     const fonteMes = m => ehHub ? T.H.filter(r => r.hub === base && r.mes === m) : dos(T.C, m);
     const b = somar(fonteMes(mes)), ant = somar(fonteMes(mes - 1));
+    if (!ehHub) { b.oco = somar(dos(T.D, mes)).oco; ant.oco = somar(dos(T.D, mes - 1)).oco; }   // a aba CIDADES não traz ocorrências
     document.querySelectorAll('.so-base').forEach(e => e.style.display = ehHub ? 'none' : '');
     const per = dos(T.P, mes), perAnt = dos(T.P, mes - 1);
     const pv = per.reduce((s, r) => s + r.val, 0), pq = per.reduce((s, r) => s + r.qtd, 0), pvAnt = perAnt.reduce((s, r) => s + r.val, 0), pqAnt = perAnt.reduce((s, r) => s + r.qtd, 0);
@@ -433,7 +446,7 @@
       kpi('Perdas', rs(pv), porMil(pv, b.p) + `${qPer} · ` + (pvAnt ? delta(pv, pvAnt, false, rs) : 'sem perdas no mês anterior'), '#EF4444');
 
     // ano
-    const ms = [...new Set(T.C.filter(r => r.base === base).concat(T.P.filter(r => r.base === base)).map(r => r.mes))].filter(m => m <= mes).sort((x, y) => x - y);
+    const ms = [...new Set(T.C.filter(r => r.base === base).concat(T.P.filter(r => r.base === base)).map(r => r.mes))].filter(m => m && m <= mes).sort((x, y) => x - y);
     $('mVol').textContent = ehHub ? 'pacotes em trânsito no mês' : 'pacotes com prazo no mês';
     const sBase = ms.map(m => sa(somar(fonteMes(m)))), sUF = ms.map(m => sa(somar(T.C.filter(r => r.mes === m && r.uf === uf))));
     const sBaseB = ms.map(m => sb(somar(fonteMes(m))));
@@ -498,7 +511,7 @@
   const porMil = (v, p) => p ? `${rs(v / p * 1000)} por mil pacotes · ` : '';
   // 📅 resumo do ano: um mês por linha (volume, os dois SLAs, falhas, chegou vencido, perdas) + total do ano
   function resumoAno(id, fonte, perdas, ateMes) {
-    const ms = [...new Set(fonte.map(r => r.mes).concat(perdas.map(r => r.mes)))].filter(m => m <= ateMes).sort((a, b) => a - b);
+    const ms = [...new Set(fonte.map(r => r.mes).concat(perdas.map(r => r.mes)))].filter(m => m && m <= ateMes).sort((a, b) => a - b);
     const L = ms.map(m => { const o = somar(fonte.filter(r => r.mes === m)), pr = perdas.filter(r => r.mes === m);
       return Object.assign(o, { k: MESES[m - 1], m, pq: pr.reduce((s, r) => s + r.qtd, 0), pval: pr.reduce((s, r) => s + r.val, 0) }); });
     L.forEach((o, i) => { const a = L[i - 1]; o.dA = a && sa(a) != null && sa(o) != null ? sa(o) - sa(a) : null; o.dB = a && sb(a) != null && sb(o) != null ? sb(o) - sb(a) : null; });
@@ -506,12 +519,19 @@
     tabela(id, [{ t: 'Mês', v: l => l.k, f: 'b' }, { t: 'Pacotes', v: l => l.p }, { t: 'SLA Anjun', v: l => sa(l), f: 'pct' }, { t: 'Δ Anjun', v: l => l.dA, f: 'pp' },
       { t: 'SLA Base', v: l => sb(l), f: 'pct' }, { t: 'Δ Base', v: l => l.dB, f: 'pp' }, { t: 'Falhas', v: l => l.p - l.ok, f: 'r' }, { t: 'Chegou vencido', v: l => l.cv, f: 'r' },
       { t: 'Perdas', v: l => l.pq, f: 'r' }, { t: 'Perdas (R$)', v: l => l.pval, f: 'rs' }], L.concat([tot]), { vazio: 'Sem meses com dados.' });
+    // 🏁 o ano em uma linha: total, melhor e pior mês
+    const cx = $(id).closest('.panel'), vale = L.filter(o => o.p >= 50).sort((a, b) => sa(b) - sa(a));
+    let r = cx.querySelector('.res-ano'); if (!r) { r = document.createElement('div'); r.className = 'res-ano'; cx.querySelector('.ph').after(r); }
+    r.style.cssText = 'padding:8px 14px;font-size:12.5px;line-height:1.5;color:#374151;background:#F9FAFB;border-bottom:1px solid #E5E7EB';
+    r.style.display = vale.length > 1 ? '' : 'none';
+    if (vale.length > 1) { const me = vale[0], pi = vale[vale.length - 1];
+      r.innerHTML = `🏁 <b>${ANO}${ateMes < 12 ? ' até ' + MESES[ateMes - 1].toLowerCase() : ''}</b>: ${nf(tot.p)} pacotes com prazo · SLA Anjun <b>${pc(sa(tot))}</b> · SLA Base <b>${pc(sb(tot))}</b> · melhor mês: <b class="up">${me.k} (${pc(sa(me))})</b> · pior mês: <b class="down">${pi.k} (${pc(sa(pi))})</b> · perdas: <b>${rs(tot.pval)}</b>`; }
     const trs = $(id).querySelectorAll('tbody tr'); if (trs.length > 1) trs[trs.length - 1].classList.add('tot-ano');
   }
   // 📈 o que evoluiu: mês anterior x este mês, indicador por indicador (verde = melhorou)
   function evolucao(x) {
     const { b, ant, pv, pq, pvAnt, mes } = x, pqAnt = x.pqAnt;
-    $('mEvo').textContent = x.temAnt ? `${MESES[mes - 2] || 'mês anterior'} → ${MESES[mes - 1]}` : 'sem dados do mês anterior';
+    $('mEvo').textContent = x.temAnt ? `${mesAntes(mes)} → ${MESES[mes - 1]}` : 'sem dados do mês anterior';
     const cores = (d, bomSubir) => d == null || !d ? '' : ((d > 0) === bomSubir ? 'up' : 'down');
     const linha = (k, a, h, fmt, bomSubir, ehPct) => ({ k, a, h, fmt, d: a == null || h == null ? null : h - a, bomSubir, ehPct });
     const L = [linha('🎯 SLA Anjun', sa(ant), sa(b), pc, true, 1), linha('🏢 SLA Base', sb(ant), sb(b), pc, true, 1),
@@ -602,7 +622,7 @@
 
   async function pacotes(base, mes) {
     const ch = base + '|' + mes;
-    const COL = [{ t: 'Data', v: l => l.data }, { t: 'Waybill', v: l => l.waybill, f: 'b' }, { t: 'Tipo', v: l => l.tipo, f: 'txt' }, { t: 'Motorista', v: l => l.motorista, f: 'txt' }, { t: 'R$', v: l => l.valor, f: 'rs' }, { t: 'Último rastreio', v: l => l.ultimo_rastreio, f: 'txt' }];
+    const COL = [{ t: 'Data', v: l => String(l.data || '—').slice(0, 10).split('-').reverse().join('/'), f: 'txt' }, { t: 'Waybill', v: l => l.waybill, f: 'b' }, { t: 'Tipo', v: l => l.tipo, f: 'txt' }, { t: 'Motorista', v: l => l.motorista, f: 'txt' }, { t: 'R$', v: l => l.valor, f: 'rs' }, { t: 'Último rastreio', v: l => l.ultimo_rastreio, f: 'txt' }];
     const mostra = L => {
       if (ch !== $('fBase').value + '|' + $('fMes').value) return;
       const lim = 60;
@@ -612,7 +632,7 @@
     if (DET[ch]) return mostra(DET[ch]);
     $('det').innerHTML = '<tbody><tr><td class="vazio" style="position:static">Carregando…</td></tr></tbody>';
     try {
-      const d = JSON.parse(await gs('dashGetPerdasDet', base, mes));
+      const d = JSON.parse(await gs('dashGetPerdasDet', base, mes, ANO));
       if (d.error) throw new Error(d.error);
       DET[ch] = d.rows.sort((x, y) => y.valor - x.valor);
       mostra(DET[ch]);

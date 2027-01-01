@@ -47,10 +47,15 @@ const EVO_SIGLA_HUB = {
 // PA = Ponto de Apoio (não é o Pará): cada um pertence ao estado da cidade
 const EVO_UF_PONTO_APOIO = { "PA-A-PVH01": "RO", "PA-A-RBR01": "AC" };
 
-function dashGetEvolucao(aba) {
+// 01/01/2027: a planilha guarda 2 anos. Sem ano pedido, vale o ano do último mês FECHADO (em janeiro, o ano passado).
+function evoAno_(ano) {
+  const h = new Date(); return Number(ano) || (h.getMonth() === 0 ? h.getFullYear() - 1 : h.getFullYear());
+}
+function dashGetEvolucao(aba, ano) {
   aba = EVO_ABAS[aba] ? aba : "MENSAL";
+  ano = evoAno_(ano);
   try {
-    const chave = "EVO5_" + aba;
+    const chave = "EVO6_" + ano + "_" + aba;
     const c = dashLerCachePartes_(chave);
     if (c) return c;
     const it = DriveApp.getFolderById(ID_PASTA_DASHBOARD).getFilesByName(EVO_NOME_DADOS);
@@ -58,7 +63,7 @@ function dashGetEvolucao(aba) {
     const f = it.next();
     const ss = SpreadsheetApp.open(f);
     const out = {
-      aba: aba, cols: EVO_ABAS[aba], rows: [], dic: {},
+      aba: aba, ano: ano, anos: [], cols: EVO_ABAS[aba], rows: [], dic: {},
       atualizado: Utilities.formatDate(f.getLastUpdated(), Session.getScriptTimeZone(), "dd/MM/yyyy HH:mm"),
       destaques: EMB_CONFIG.DESTAQUES
     };
@@ -68,9 +73,12 @@ function dashGetEvolucao(aba) {
       const idx = {};
       v.shift().map(String).forEach((h, i) => idx[h] = i);
       const cols = EVO_ABAS[aba].filter(c => idx[c] != null);
-      const dic = {};
-      out.rows = v.filter(r => r[idx.mes] !== "" && r[idx.uf] !== "").map(r => cols.map(c => {
-        const x = r[idx[c]];
+      const dic = {}, anoDe = r => idx.ano == null ? ano : Number(r[idx.ano]);
+      out.anos = Object.keys(v.reduce((o, r) => { if (anoDe(r)) o[anoDe(r)] = 1; return o; }, {})).map(Number).sort();
+      // dezembro do ano anterior vai como mês 0: é o "mês anterior" de janeiro
+      const passado = r => anoDe(r) === ano - 1 && Number(r[idx.mes]) === 12;
+      out.rows = v.filter(r => r[idx.mes] !== "" && r[idx.uf] !== "" && (anoDe(r) === ano || passado(r))).map(r => cols.map(c => {
+        const x = c === "mes" && passado(r) ? 0 : r[idx[c]];
         if (EVO_TEXTO.indexOf(c) < 0) return Number(x) || 0;
         let s = String(x == null || x === "" ? "N/D" : x);
         if ((c === "base" || c === "hub" || c === "ponto") && EVO_SIGLA_HUB[s]) s = EVO_SIGLA_HUB[s];
@@ -91,9 +99,10 @@ function dashGetEvolucao(aba) {
 }
 
 // Pacotes com perda de uma base no mês (Fechamento.html)
-function dashGetPerdasDet(base, mes) {
+function dashGetPerdasDet(base, mes, ano) {
+  ano = evoAno_(ano);
   try {
-    const chave = "EVO5_DET_" + base + "_" + mes;
+    const chave = "EVO6_DET_" + ano + "_" + base + "_" + mes;
     const c = dashLerCachePartes_(chave);
     if (c) return c;
     const it = DriveApp.getFolderById(ID_PASTA_DASHBOARD).getFilesByName(EVO_NOME_DADOS);
@@ -104,7 +113,7 @@ function dashGetPerdasDet(base, mes) {
       const v = sh.getDataRange().getValues(), h = v.shift().map(String), ix = {};
       h.forEach((n, i) => ix[n] = i);
       const data = x => x instanceof Date ? Utilities.formatDate(x, Session.getScriptTimeZone(), "yyyy-MM-dd") : String(x);
-      v.forEach(r => { if ((EVO_SIGLA_HUB[r[ix.base]] || r[ix.base]) === base && Number(r[ix.mes]) === Number(mes))
+      v.forEach(r => { if ((EVO_SIGLA_HUB[r[ix.base]] || r[ix.base]) === base && Number(r[ix.mes]) === Number(mes) && (ix.ano == null || Number(r[ix.ano]) === ano))
         rows.push({ data: data(r[ix.data]), waybill: String(r[ix.waybill]), tipo: String(r[ix.tipo]), motorista: String(r[ix.motorista]), valor: Number(r[ix.valor]) || 0, ultimo_rastreio: String(r[ix.ultimo_rastreio]) }); });
     }
     const txt = JSON.stringify({ rows: rows });
