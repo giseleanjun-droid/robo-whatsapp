@@ -11,7 +11,7 @@ Variáveis de ambiente:
   SO_BASES      opcional: "GO-W-D001 GO-W-D009" -> só essas bases
   IGNORAR_DATA  "1" -> aceita matriz de outro dia (só para teste)
 Saída: mensagens.json  [{base, uf, grupo, link, texto}]  e, se parar, motivo.txt
-Linha DIRETORIA na GRUPOS WHATSAPP = também manda o resumo da diretoria (diretoria.py) nesse grupo.
+Linhas DIRETORIA, GERENTE e GESTORA na GRUPOS WHATSAPP = também recebem o resumo da Dash Master (resumo_master.py).
 """
 import io
 import json
@@ -104,7 +104,7 @@ def main():
     # carimbo "SLA: 15/11 04:12 · Backlog: ..." (evolução: "RODADA: 14h18 · 30/11 · SLA: ...") na 1ª linha da aba
     carimbo = " ".join(aba(s, fid, nome_aba, "A1:K1", cabecalho=0).astype(str).values.ravel())
     hoje = dt.datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m")
-    so_dir = os.environ.get("SO_BASES", "").upper().split() == ["DIRETORIA"]   # teste só do resumo: ele traz a própria data
+    so_dir = bool(os.environ.get("SO_BASES", "").split()) and set(os.environ.get("SO_BASES", "").upper().split()) <= {"DIRETORIA", "GERENTE", "GESTORA"}   # só o resumo: ele confere a própria data
     if evol:
         rod, _, dia = os.environ.get("TURNO", "").partition("_")
         esperado = f"RODADA: {rod} · {dia.replace('-', '/')}"
@@ -156,15 +156,21 @@ def main():
             if not x["texto"]:
                 continue
         out.append(x)
-    # resumo da DIRETORIA: linha "DIRETORIA" na planilha GRUPOS WHATSAPP (se falhar, as bases saem normalmente)
-    g = grupos.get("DIRETORIA")
-    if not evol and g and (g.get("grupo") or g.get("link")) and (not so or "DIRETORIA" in so):
+    # 02/01: mensagens das 8h com os dados da Dash Master, cada uma na sua linha da planilha GRUPOS WHATSAPP (se falhar, as bases saem normalmente)
+    # DIRETORIA e GERENTE = a regional inteira · GESTORA = GO, DF e TO em detalhe
+    dest = [b for b in ("DIRETORIA", "GERENTE", "GESTORA") if grupos.get(b, {}).get("grupo") or grupos.get(b, {}).get("link")]
+    dest = [] if evol else [b for b in dest if not so or b in so]
+    if dest:
         try:
-            import diretoria
-            out.insert(0, {"base": "DIRETORIA", "uf": "", "grupo": g["grupo"], "link": g["link"], "texto": diretoria.montar(s, pasta)})
-            print("resumo da diretoria OK")
+            import resumo_master as rm
+            F = rm.fontes(s, pasta)
+            geral = rm.geral(F) if set(dest) - {"GESTORA"} else ""
+            txt = {"DIRETORIA": geral, "GERENTE": geral, "GESTORA": rm.gestora(F) if "GESTORA" in dest else ""}
+            out[:0] = [{"base": b, "uf": "", "grupo": grupos[b]["grupo"], "link": grupos[b]["link"], "texto": txt[b]} for b in dest]
+            print(f"resumo da Dash Master OK: {len(dest)} pessoas")
         except Exception as e:
-            print("resumo da diretoria NÃO montado:", type(e).__name__)
+            print("resumo da Dash Master NÃO montado:", type(e).__name__)
+            (AQUI / "nota.txt").write_text("o resumo da Dash Master (diretoria, gerente e gestora) não foi montado: " + type(e).__name__, encoding="utf-8")
     (AQUI / "mensagens.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     com = sum(1 for x in out if x["grupo"] or x["link"])
     print(f"matriz de hoje OK: {len(out)} bases, {com} com grupo configurado")

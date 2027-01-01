@@ -125,7 +125,11 @@ async function jidDoGrupo(sock, item, porNome) {
     const dig = String(campo || "").replace(/\D/g, "");
     if (/^[\d\s()+.-]+$/.test(String(campo || "").trim()) && dig.length >= 10 && dig.length <= 13) {
       const num = dig.length <= 11 ? "55" + dig : dig;
-      try { const [r] = await sock.onWhatsApp(num); if (r?.exists) return r.jid; } catch { /* número sem WhatsApp */ }
+      // 02/01: tenta também com e sem o 9 do celular
+      const outro = num.length === 12 ? num.slice(0, 4) + "9" + num.slice(4) : num.length === 13 && num[4] === "9" ? num.slice(0, 4) + num.slice(5) : null;
+      for (const n of [num, outro].filter(Boolean)) {
+        try { const [r] = await sock.onWhatsApp(n); if (r?.exists) return r.jid; } catch { /* número sem WhatsApp */ }
+      }
       return undefined;
     }
   }
